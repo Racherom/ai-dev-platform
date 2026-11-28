@@ -7,8 +7,8 @@ A self hosted control plane that runs the Agent Skills workflow headless against
 - **Language / Runtime**: Go, language `go 1.26.8`, toolchain `go1.27.3` (pinned in `go.work` and each `go.mod`)
 - **Framework**: standard library `net/http` ServeMux on ModularPlatform's `sdk.Run` (config, secret files, `/healthz`, `/readyz`, shutdown); no web framework
 - **Key dependencies**: `jackc/pgx/v5` + sqlc, `pressly/goose/v3` (migrations), `riverqueue/river` (Postgres job queue), `wollomatic/socket-proxy` + gVisor `runsc` (sandboxes), Caddy (single ingress); `google/go-github` arrives with #4
-- **Package manager**: Go modules in a `go.work` workspace (`services/control`, `services/runner`); Task for entry points; Docker Compose plus `runsc` on the host
-- **Services**: `control` (GitHub, picks the next run), `runner` (the only one that starts containers), one shot `migrate` (in the control image); Postgres 18 is the only stateful service
+- **Package manager**: Go modules in a `go.work` workspace (`libs`, `services/forge`, `services/scheduler`, `services/runner`); Task for entry points; Docker Compose plus `runsc` on the host
+- **Services**: `forge` (only holder of GitHub credentials), `scheduler` (run state, picks the next run), `runner` (the only one that starts containers); each has its own database and a one shot `<service>-migrate` step in its own image, made by `provision`; calls go one way: forge uses scheduler uses runner; Postgres 18 is the only stateful service
 - Source of truth: [docs/specs/0001-stack-architecture](docs/specs/0001-stack-architecture/index.md); bump a pin only together with its *Scaffold pins* table
 
 ## Build approach
@@ -21,9 +21,10 @@ A self hosted control plane that runs the Agent Skills workflow headless against
 task setup        # once per host, with sudo: checks runsc, writes deploy/compose/.env and secrets/
 task generate     # sdkgen config getters from catalog/modules/*/module.yaml (output committed)
 task build        # build the control and runner images
-task test         # go test -race on both services
+task test         # go test -race on libs and all three services
 task up / down    # start the stack and wait for healthy / stop it (volumes and secrets stay)
-task check-proxy  # probe the socket proxy allowlist; task check-secrets checks secret file modes
+task check-proxy  # probe the socket proxy allowlist; task check-secrets checks secret file modes;
+                  # task check-bindings probes each binding token from a throwaway client
 ```
 
 ## Specs
@@ -34,7 +35,7 @@ Stored in `docs/specs/`, one folder per spec: `docs/specs/NNNN-title/index.md` (
 
 - **Clean Architecture, one package per bounded context**: each context lives in `services/<svc>/internal/<context>` (forge, runloop, board, sandbox, agent, logstore). Dependencies point inward: domain types and use cases never import pgx, River, `net/http`, go-github or Docker types. Adapters implement interfaces the context defines (define interfaces where they are consumed) and sit at the edge; `cmd/` wires everything together.
 - **Thin use cases, rich entities**: use cases orchestrate; entities and value objects validate themselves when built. Handlers and River workers only parse input, call a use case and map the result. Plain structs cross boundaries, never pgx rows or go-github types.
-- **Layout follows the scaffold**: `cmd/<binary>`, `internal/<context>`, `internal/config` (sdkgen output, never hand edited), `migrations/` (goose SQL, embedded, owned by `control`).
+- **Layout follows the scaffold**: `cmd/<binary>`, `internal/<context>`, `internal/config` (sdkgen output, never hand edited), `migrations/` (goose SQL, embedded, owned by that service).
 - **Config checked at start**: values come only from the sdkgen getters of `catalog/modules/<svc>/module.yaml`; only the sdk reads env vars or `*_FILE` paths; a bad value stops the service. Own names use the `ADP_` prefix. No secret in a URL, env var, image or log.
 - **Errors**: return them, wrap with `fmt.Errorf("...: %w", err)`, sentinel or typed errors where callers branch; no panics for expected failures.
 - **Logs**: `log/slog` JSON only; never log request bodies or secret values.

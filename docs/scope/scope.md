@@ -5,6 +5,7 @@ A self hosted control plane, in the spirit of Paperclip, that runs the Agent Ski
 **Build approach:** Skateboard (ship the thinnest usable whole, then grow it) until Release 1 has the platform building itself; Tracer Bullet (each slice end to end through every layer, one thin strand at a time) from Slice 2 on.
 **Workflow:** Beta (after `/develop`: `/check verify`, then `/test`). The project default level of rigor. `/architect` is the recommended first stop for a feature with a real decision, but skippable when you already know the build. Features that hold credentials or run agent code carry `· GA`.
 **Principle: code decides, agents do.** No agent ever starts just to look for work. Plain code finds what work exists, what is unblocked and what goes first, and starts an agent only for a real task. Where judgment is truly needed to place work (user issues), a small cheap agent classifies it once, and plain code takes over again.
+**Principle: work like a human.** The agent uses the same mechanics a person would, so you and the agent can work on the same repo side by side: git over SSH, branches, commits, pull requests, issues, assignees and comments. Everything needed to understand or continue the work lives in the repo or in the issues, never behind an id that only a server knows. For the MVP (one repo, Release 1) there is no database: the repo URL, an SSH key, an API token and the platform account's login (the identity you assign work to) are all it needs. Later slices may bring a database back where their spec shows the need.
 
 _These are recommendations to keep your build orderly, not requirements. Skip anything that does not fit: if you already know how to build a feature, use `/develop` and skip `/architect`. You decide when a feature is `done`._
 
@@ -12,19 +13,18 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 
 | # | Feature | Phase | Status |
 |---|---------|-------|--------|
-| 1 | Stack & architecture | Foundation | in-progress |
-| 2 | Coding standards & tooling | Foundation | in-progress |
-| 3 | Data model | Foundation | planned |
+| 1 | Stack & architecture | Foundation | done |
+| 2 | Coding standards & tooling | Foundation | done |
 | 23 | Hardening | Foundation | done |
-| 24 | Internal Postgres TLS | Release 1 | planned |
-| 26 | Internal service TLS | Release 1 | planned |
+| 27 | Stack without a database | Foundation | in-progress |
+| 28 | Work like a human on GitHub | Foundation | in-progress |
 | 4 | GitHub connection & repo onboarding | Release 1 | planned |
 | 5 | Run sandbox | Release 1 | planned |
 | 6 | Claude agent adapter | Release 1 | planned |
 | 7 | Run loop | Release 1 | planned |
 | 8 | Board questions on GitHub | Release 1 | planned |
-| 25 | Backup and restore | Release 1 | planned |
 | 9 | Feature PRs | Release 1 | planned |
+| 3 | Data model | Slice 2 | planned |
 | 10 | Admin sign in | Slice 2 | planned |
 | 11 | Admin console foundation | Slice 2 | planned |
 | 12 | Model connections: Claude and OpenRouter | Slice 2 | planned |
@@ -38,30 +38,28 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 | 20 | Skill profiles per task type | Slice 6 | planned |
 | 22 | User issue triage | Slice 6 | planned |
 | 21 | Modular platform modules | Slice 7 | planned |
+| 24 | Internal Postgres TLS | Deferred | planned |
+| 25 | Backup and restore | Deferred | planned |
+| 26 | Internal service TLS | Deferred | planned |
 
 ## Foundations
 
-### 1. Stack & architecture · in-progress
-Decide the services and how they fit together (`control` talks to GitHub and picks the next run, `runner` alone starts sandboxed containers, a one shot `migrate`), leaning on your modular platform's sdk so shared libraries are reused. Scaffold a `docker compose` stack that already follows the platform's conventions (Postgres as a capability binding, secrets delivered as files, one HTTP ingress), so the later move is mostly writing module entries. Admin sign in and the admin web move to #10 and #11.
-**Done when:** the architecture is recorded in a spec, and `task up` boots the empty services behind one ingress with a passing build, on a host where gVisor (`runsc`) is really registered.
-spec [0001](../specs/0001-stack-architecture/index.md) · code in `services/`, `libs/`, `deploy/compose/`, `catalog/`
+### 1. Stack & architecture · done
+Decide the services and how they fit together (`control` alone holds the GitHub credentials and picks the next run, `runner` alone starts sandboxed containers), leaning on your modular platform's sdk so shared libraries are reused. Scaffold a `docker compose` stack that already follows the platform's conventions (secrets delivered as files, config checked at start, a capability binding from `control` to `runner`), so the later move is mostly writing module entries. #27 reworked the first scaffold for an MVP with no database and no ingress. Admin sign in and the admin web move to #10 and #11.
+**Done when:** the architecture is recorded in a spec, and `task up` boots the services with a passing build, on a host where gVisor (`runsc`) is really registered.
+spec [0003](../specs/0003-stack-without-database/index.md) (supersedes [0001](../specs/0001-stack-architecture/index.md)) · code in `services/`, `libs/`, `deploy/compose/`, `catalog/`
 - [x] Decide the stack (spec): `/architect stack & architecture`
 - [x] Scaffold from the decision: `/develop stack & architecture`
-- [ ] Verify it: `/check verify stack & architecture` (AC-1 still owed on a host with `runsc`)
-- [ ] Test it: `/test stack & architecture`
+- [x] Verify it: carried into #27 (spec 0003's `verify.md`, AC-1 still owed on a host with `runsc`)
+- [x] Test it: carried into #27
 
-### 2. Coding standards & tooling · in-progress
+### 2. Coding standards & tooling · done
 Capture conventions and tooling from the real scaffold, reusing what already works in your modular platform (task runner, conventional commit PR titles, branch rules), then install lint, format, pre commit hooks and CI.
 **Done when:** root `AGENTS.md` reflects the real stack, and lint, format, pre commit and CI run clean.
-code in `.golangci.yml`, `lefthook.yml`, `Taskfile.yml`, `.github/workflows/`, `scripts/branch-rules.sh`
-- [ ] Capture conventions + tooling choices: `/audit`
+code in `.golangci.yml`, `lefthook.yml`, `Taskfile.yml`, `.github/workflows/`, `scripts/branch-rules.sh`, `libs/branchrules/`
+- [x] Capture conventions + tooling choices: `/audit`
 - [x] Install the tooling: `/develop tooling`
-- [ ] Check it runs clean: `/test`
-
-### 3. Data model · needs a decision
-Only the entities Release 1 needs: project, repository, task (a runnable box from the repo's scope or a spec's build plan), run, question and answer, and each run's link to its commit and PR. Models, routing rules and usage join in their own slices.
-**Done when:** the entities carry Release 1 end to end, the run result columns `adp_runner` may write and the grants `migrate` applies are named, and later slices (routing, usage, limits) add tables without a breaking migration.
-- [ ] Design it (spec): `/architect data model`
+- [x] Check it runs clean: `/test`
 
 ### 23. Hardening · done
 Small fixes the scaffold left behind: align pgx in `runner` with `control` (`v5.13.0`), and have both services check River's schema version at start.
@@ -69,23 +67,39 @@ Small fixes the scaffold left behind: align pgx in `runner` with `control` (`v5.
 spec [0001](../specs/0001-stack-architecture/index.md) (Follow-up) · code in `libs/dbmigrate/check.go`, `services/*/cmd/*/main.go`
 - [x] Build it: `/develop hardening`
 
+### 27. Stack without a database · in-progress
+Rework the scaffold for an MVP with one repo and no database: decide which services stay, and what leaves the stack for now (Postgres, the job queue, migrations, `provision`). Revises spec 0001.
+**Done when:** `task up` boots the stack with no database container, the only settings it needs are the repo URL, an SSH key, an API token and the platform account's login (plus the Claude credential from #6), and a fresh host with those values picks up where the last one stopped.
+spec [0003](../specs/0003-stack-without-database/index.md) (supersedes 0001)
+- [x] Design it (spec): `/architect stack without a database`
+- [ ] Build it: `/develop stack without a database`
+  - [ ] Remove the database layer and merge `forge` and `scheduler` into `control`; two catalog entries, `govulncheck` (AC-6, AC-8)
+  - [ ] Compose and images: three services, no ports, the two workspace volumes and `run-logs` owned by 65532, health and start order (AC-1, AC-7)
+  - [ ] `setup.sh` for the four values and four secret files, plus the check scripts (AC-2, AC-5, AC-6)
+  - [ ] `control` start sequence: live runs first, GitHub and SSH checks, the outage and rate limit retry, open or clone the workspace (AC-3, AC-4)
+- [ ] Verify it: `/check verify stack without a database`
+- [ ] Test it: `/test stack without a database`
+
+### 28. Work like a human on GitHub · in-progress
+The contract for how the agent shows its work, so you can do every step it does by hand: how it picks a task, claims it (assignee), asks and reads answers (comments), names branches, commits, and reports a result. Takes over the GitHub half of spec 0002.
+**Done when:** every step the agent takes is one a person can take with the same git and GitHub actions, you can take over or hand back any task midway without telling the platform, and nothing it needs depends on an id that lives only on a server.
+spec [0004](../specs/0004-work-like-human-github/index.md)
+- [x] Design it (spec): `/architect work like a human on GitHub`
+- [ ] Build it: `/develop work like a human on GitHub`
+  - [ ] `work` context: scope parser, step states, holds, order and next action (AC-1, AC-3, AC-4, AC-9, AC-14)
+  - [ ] `forge` reads and happy path writes: clone reads, snapshot, trust, feature issues, steps, take (AC-1, AC-2, AC-3, AC-11, AC-12, AC-13)
+  - [ ] After a run and hand backs: progress rules, commit footer, close, take over, skip commit, failures, retries, notices (AC-5, AC-7, AC-8, AC-9, AC-12, AC-15)
+  - [ ] Questions, the feature PR, crash and fresh host tests (AC-6, AC-10, AC-11, AC-12, AC-14)
+- [ ] Verify it: `/check verify work like a human on GitHub`
+- [ ] Test it: `/test work like a human on GitHub`
+
 ## Release 1: The platform builds itself
 
-The thinnest usable whole. You point the platform at this repo and start a run from GitHub. The agent works in a fresh container, asks on GitHub when it needs a decision, keeps going where it can, commits each run atomically, and opens one PR per feature. Release 1 is done when the platform builds a real feature of this scope and you merge its PR.
-
-### 24. Internal Postgres TLS · GA · needs a decision
-Encrypt traffic between the services and Postgres on the internal network before the first feature that holds credentials (#4, #5, #12) ships.
-**Done when:** `control`, `runner` and `migrate` connect only over verified TLS, a plain connection is refused, and the certificates come from the stack's own setup with no manual step.
-- [ ] Design it (spec): `/architect internal Postgres TLS`
-
-### 26. Internal service TLS · GA · needs a decision · from spec 0001
-Encrypt the REST calls between services (`forge` to `scheduler`, `scheduler` to `runner`), which carry binding tokens in plain text on the internal networks until now. Builds on #24's certificates.
-**Done when:** every service to service call runs over verified TLS from the stack's own CA, a plain HTTP call is refused, and no manual certificate step is needed.
-- [ ] Design it (spec): `/architect internal service TLS`
+The thinnest usable whole. You point the platform at this repo and start a run from GitHub. The agent works in a fresh container, asks on GitHub when it needs a decision, keeps going where it can, commits each run atomically, and opens one PR per feature. All its state lives in this repo and its issues, with no database. Release 1 is done when the platform builds a real feature of this scope and you merge its PR.
 
 ### 4. GitHub connection & repo onboarding · GA · needs a decision
-Connect one GitHub repo with narrowly scoped write access, behind a thin forge interface so GitLab can follow later, and pick up the repo's existing scope, specs and `AGENTS.md`.
-**Done when:** you register this repo, the platform reads its scope features and spec build plans, its credentials can touch only the repos you allowed, and each webhook delivery is recorded once, so a redelivery does nothing twice.
+Connect one GitHub repo through a platform account that works like a teammate: it clones and pushes over SSH, uses an API token for issues and pull requests, and is the login you assign work to. Keep it behind a thin forge interface so GitLab can follow later, and pick up the repo's existing scope, specs and `AGENTS.md`.
+**Done when:** the repo URL, the SSH key, the API token and the account login are all the platform needs to start, it reads the repo's scope features and spec build plans, its credentials can touch only this repo, and seeing the same state twice (on a repeated poll or after a restart) does nothing twice, because the platform checks the state on GitHub before it acts.
 - [ ] Design it (spec): `/architect GitHub connection & repo onboarding`
 
 ### 5. Run sandbox · GA · needs a decision
@@ -99,19 +113,14 @@ Run a coding agent CLI headless with the workflow skills on your Claude connecti
 - [ ] Design it (spec): `/architect Claude agent adapter`
 
 ### 7. Run loop · needs a decision
-Deterministic code around every agent run, with no AI heartbeat: code alone notices new work (a GitHub event, a changed scope, an answered question), finds the unblocked tasks in the scope and spec build plans, and orders them by fixed rules (dependencies, phase, scope order). Only then does it check out the target, inject only the relevant spec and files, run the agent, and stage and commit atomically with a conventional commit message and update state.
-**Done when:** you start the loop from GitHub, it picks the right next task, each run lands exactly one well named commit, a blocked task is skipped while independent ones go ahead, the same state always yields the same next task, and an idle repo costs zero agent runs and zero tokens, and a redelivered event never starts a second run.
+Deterministic code around every agent run, with no AI heartbeat: code alone notices new work when it polls GitHub (an issue assigned to the platform account, a changed scope, an answered question), finds the unblocked tasks in the scope and spec build plans, and orders them by fixed rules (dependencies, phase, scope order). Only then does it check out the target, inject only the relevant spec and files, run the agent, and stage and commit atomically with a conventional commit message and record the result on GitHub.
+**Done when:** you start the loop from GitHub, it picks the right next task, each run lands exactly one well named commit, a blocked task is skipped while independent ones go ahead, the same state always yields the same next task, an idle repo costs zero agent runs and zero tokens, the same state seen on two polls never starts a second run, and a restarted platform continues from the repo and the issues alone.
 - [ ] Design it (spec): `/architect run loop`
 
 ### 8. Board questions on GitHub · needs a decision
 When a skill would stop for a decision (an `/architect` question, a `/develop` gate), the run posts the decision panel as a GitHub question with its options and recommendation instead of waiting. Your answer triggers a fresh run with a clean context that includes it.
 **Done when:** a question appears on GitHub with its options, you answer it from your phone, a new clean run picks up the answer, and tasks not waiting on it kept running meanwhile.
 - [ ] Design it (spec): `/architect board questions on GitHub`
-
-### 25. Backup and restore
-A `task backup` that takes a consistent `pg_dump` and keeps a copy of `secrets/` and the run logs off the box, so the platform survives losing its host before it starts committing real work.
-**Done when:** `task backup` writes a dated dump plus secrets and logs to a place off the box, and a restore onto a fresh host brings back the same projects, runs and secrets.
-- [ ] Build it: `/develop backup and restore`
 
 ### 9. Feature PRs · needs a decision
 Each scope feature gets its own branch. Once its build milestones are done, the platform opens a PR, and merging it is how you accept the feature.
@@ -121,6 +130,13 @@ Each scope feature gets its own branch. Once its build milestones are done, the 
 ## Slice 2: Models and routing
 
 From here on, Tracer Bullet: each slice runs end to end, and the platform builds these slices on itself.
+
+### 3. Data model · needs a decision
+Parked from Foundation: Release 1 runs with no database (see the work like a human principle). Spec 0002 stays as the design to start from if a later slice needs a local store; its GitHub half moves into #28. Revisit with `/architect data model` before building it.
+If a slice brings a store back, it holds only what neither the repo nor GitHub can hold (for example usage history or model connections). Tasks, questions, answers and claims stay on GitHub (issues, milestones, assignees, comments), and `control` reads them when it polls. Spec 0002's run ledger, outboxes and webhook dedupe keys belonged to the three service stack that #27 removed, so the revisit decides what, if anything, survives.
+**Done when:** a later slice shows the need in its spec, the store it adds holds no copy of repo or GitHub data, a new server with an empty store still continues from the repo and GitHub, and later slices add to it without a breaking migration.
+starting design: spec [0002](../specs/0002-data-model/index.md) (`Proposed`, built for the three service stack that 0003 replaced)
+- [ ] Revisit the design (spec): `/architect data model`
 
 ### 10. Admin sign in · needs a decision
 For now, sign in to the admin console with GitHub as the identity provider (you already live there, and the platform already connects to it). Keep the console speaking OpenID Connect, so moving to your modular platform's own identity provider later is a configuration change, not new auth code. Heads up for the spec: GitHub's user sign in is plain OAuth, not full OpenID Connect (no ID token, no discovery), so the spec decides how to bridge that gap.
@@ -201,6 +217,10 @@ Describe each service as a module entry that uses the platform's `oidc`, `postgr
 
 ## Deferred
 Out of scope for the current build pass, kept so the plan stays honest.
+- **24. Internal Postgres TLS**: encrypt traffic between the services and Postgres once a database comes back · needs a decision · GA
+- **25. Backup and restore**: a copy of the four setup values, the secret files and the run logs off the box. The repo and GitHub already hold all lasting state, so a fresh host with those values carries on (#27); a database joins the backup only once a later slice brings one back
+- **26. Internal service TLS**: encrypt the one hop from `control` to `runner` (it carries the binding token) from the stack's own CA. Small risk for now: an internal network, no open port, no ingress · needs a decision · GA · from spec 0001, 0003
+- **Signed commits**: sign the platform account's commits; decide with #4 if you want it · needs a decision · from spec 0003
 - **Existing repo audit**: onboard a repo that does not use the workflow yet by running an automated audit first · needs a decision
 - **GitLab support**: a second forge behind the same interface · needs a decision
 - **Parallel runs**: several independent runs at once, each in its own isolated workspace (ECC candidate: `team-agent-orchestration`) · needs a decision

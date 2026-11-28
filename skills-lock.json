@@ -1,6 +1,13 @@
 {
   "version": 2,
   "skills": {
+    "code-go-git": {
+      "source": "tstapler/dotfiles",
+      "commit": "5a1eb8e7a071ebf912b392fa06b2a34601ab7bee",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/code-go-git/SKILL.md",
+      "computedHash": "5c7ed1ff93f3ea46d2411c64af21cef143c359f4d40c25e3ad9edf8a85eceee6"
+    },
     "docker-build-strategies": {
       "source": "docker/skills",
       "commit": "caeee2024f7527d890a29dd1732b62a112f56d0e",
