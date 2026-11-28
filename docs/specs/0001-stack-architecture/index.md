@@ -1,11 +1,11 @@
 # 0001. Stack and architecture for the AI Dev Platform
 
-**Date**: 2026-11-21 · **Updated**: 2026-11-22 (revised toward modular services: one service per ownership boundary, a database per service, REST bindings with no cycles; AC-6 wording fixed to the provide key and an existing empty clients directory)
-**Status**: In Progress
+**Date**: 2026-11-21 · **Updated**: 2026-11-23 (call direction reversed by spec 0002: `scheduler` uses `forge` and `runner`, `forge` uses neither; earlier on 2026-11-22: one service per ownership boundary, a database per service, REST bindings with no cycles; AC-6 wording fixed to the provide key and an existing empty clients directory)
+**Status**: Superseded by [0003](../0003-stack-without-database/index.md)
 
 ## Summary
 
-The platform is a small set of Go services, each one shaped exactly like a ModularPlatform module, in one `docker compose` stack on a box you own. Release 1 runs three: `forge` (the only holder of GitHub credentials), `scheduler` (owns projects, tasks and runs, and picks the next run, with no outside credentials), and `runner` (the only service that may start containers, each agent run in a gVisor sandbox). A fourth, `models`, arrives with feature #12 to hold the model keys. Each service owns its own database on one Postgres server, and services talk only over REST with one token per binding (a binding is one "service A uses service B" link), always in one direction, so the set drops into the modular platform's graph in Slice 7 without a rewrite. Every split sits on a real boundary (a credential or root equivalent access), not on scale.
+The platform is a small set of Go services, each one shaped exactly like a ModularPlatform module, in one `docker compose` stack on a box you own. Release 1 runs three: `forge` (the only holder of GitHub credentials), `scheduler` (owns the run ledger, asks `forge` for the next work item and starts it, with no outside credentials), and `runner` (the only service that may start containers, each agent run in a gVisor sandbox). A fourth, `models`, arrives with feature #12 to hold the model keys. Each service owns its own database on one Postgres server, and services talk only over REST with one token per binding (a binding is one "service A uses service B" link), always in one direction, so the set drops into the modular platform's graph in Slice 7 without a rewrite. Every split sits on a real boundary (a credential or root equivalent access), not on scale.
 
 ## Rationale
 
@@ -33,14 +33,14 @@ Build `forge`, `scheduler` and `runner` (and `models` at #12) as Go modules on M
 | Provisioning | A one shot `provision` service (stock Postgres image, a psql script ported from ModularPlatform's `postgresql-provisioner` job) creates each service's database and login, then exits | Same behavior as the platform's provisioner, so Slice 7 swaps it for the real one |
 | Migrations | Each service image ships a `migrate` binary; a one shot `<service>-migrate` container runs goose, then River's migrator, against that service's own database, as that service's login (the database owner), then exits. The service starts only after it succeeded | Each service owns its schema and its release order; the shared code lives in `libs/dbmigrate` |
 | Service to service requests | REST, contract first with OpenAPI 3.1 and `oapi-codegen`, one contract per provided capability, written by the first feature that adds an operation (#4, #7). Every call carries the binding token as `Authorization: Bearer` (sdk `httpclient`), checked by the sdk against the provider's clients directory | ModularPlatform principle 3 (REST for requests) and principle 8 (a credential per binding) |
-| Binding graph | Calls go one way only: `forge` uses `scheduler`, `scheduler` uses `runner`. No service uses one that uses it back (detail: *Binding graph and flows*) | The platform's checks refuse a `binding_cycle`, so a cycle now would block Slice 7 |
+| Binding graph | Calls go one way only: `scheduler` uses `forge` and `runner`; `forge` and `runner` use no other service. No service uses one that uses it back (detail: *Binding graph and flows*) | The platform's checks refuse a `binding_cycle`, so a cycle now would block Slice 7 |
 | Async flow | Push: the sender writes its state change and an outbox job in one transaction; River delivers it over REST with retries and an `Idempotency-Key`. Pull: the consumer long polls the provider, claiming commands under a lease or reading a cursor feed. NATS JetStream replaces this once the platform's `nats` capability exists | Transactional, survives restarts, no broker before one is needed (ModularPlatform made the same call for its first managed thread) |
 | Background jobs | River `v0.51.2` on pgx v5, in each service's own database, behind a small `queue` interface | Retries and stuck job recovery built in; zero cost when idle |
 | Agent loop | Claude Code CLI inside the sandbox image: `claude -p … --output-format stream-json`; runner reads the final `result` event for outcome, tokens and cost | Go never runs an agent loop; no official Go Agent SDK exists (detail: feature #6) |
 | Sandbox runtime | gVisor (`runsc`) registered as a Docker runtime on the host; runner sets `runtime: runsc` on every sandbox and refuses to start if the engine does not list it | A user space kernel between agent code and the host from day one (detail: feature #5) |
 | Engine access | `wollomatic/socket-proxy` in front of `/var/run/docker.sock`, allowlist per method and path, reachable only on an internal network shared with `runner` | No other service sees the socket; a compromised `runner` cannot call exec, build, or system endpoints |
 | GitHub client | `google/go-github` (current major) plus `bradleyfalzon/ghinstallation/v2`, in `forge` only | The standard Go client; app vs token details belong to feature #4 |
-| Event intake | Signed GitHub webhooks (HMAC `X-Hub-Signature-256`) arrive at `forge`, which records the delivery and pushes the event to `scheduler`; a code only reconcile in `forge` reads repo state on start and on a manual resync | Catches events missed while the box was down, with no agent runs and no tokens |
+| Event intake | Signed GitHub webhooks (HMAC `X-Hub-Signature-256`) arrive at `forge`, which records the delivery and updates its own in memory work list; `forge` reads the open issues from GitHub on start and again on a slow timer (spec 0002), and `scheduler` claims work from it | Catches events missed while the box was down, with no agent runs and no tokens |
 | Ingress | Caddy `caddy:2.11.7-alpine` with automatic HTTPS on one hostname, `{$ADP_PUBLIC_HOST}`, routing to `forge`; the only service that publishes host ports (80, 443) (detail: *Public address and HTTPS*) | Same ingress as ModularPlatform; a tunnel can be added later as a compose overlay |
 | Run logs | `runner` streams each run's `stream-json` output to a file on the `run-logs` volume; its own database keeps the relative path. Access goes through a `LogStore` interface | Cheap and simple; moving to an S3 capability later changes one adapter |
 | Secrets | `deploy/compose/setup.sh`, run once with `sudo`, creates one file per secret per reading service under `secrets/<service>/`, mode `0400`, owned by the uid of the reading container; never overwritten on rerun (detail: *Secrets and config per service*) | ModularPlatform principle 6; compose ignores `uid` and `mode` on secrets outside Swarm, so ownership is set on the host |
@@ -55,8 +55,8 @@ Build `forge`, `scheduler` and `runner` (and `models` at #12) as Go modules on M
 
 | Service | Boundary it owns | Bounded contexts inside | Data it owns (own database) |
 |---|---|---|---|
-| `forge` | The GitHub App key and webhook secret (#4); the only service that talks to `api.github.com` | `forge` (webhook intake, delivery dedup, reconcile, posting questions and PRs) | GitHub deliveries, installation and repo mapping, its outbox |
-| `scheduler` | Run state and the deterministic "what runs next" decision; holds no outside credential, only its binding token to `runner` | `runloop`, `board` (question and answer state) | Projects, tasks, runs (as decided), questions and answers, cursors into `runner`'s feed, its outbox |
+| `forge` | The GitHub App key and webhook secret (#4); the only service that talks to `api.github.com` | `forge` (webhook intake, delivery dedup, the live work list, posting questions and PRs) | GitHub deliveries and idempotency keys only; no copy of GitHub data (spec 0002) |
+| `scheduler` | Run state and the decision when the next run starts (one at a time in Release 1); holds no outside credential, only its binding tokens to `forge` and `runner` | `runloop` | Runs, the cursor into `runner`'s feed, its outbox (spec 0002) |
 | `runner` | Root equivalent engine access through the socket proxy; the run logs | `sandbox`, `agent`, `logstore` | Run executions, run outcomes feed, log paths |
 | `models` (#12) | Claude and OpenRouter keys; hands out short lived scoped values | `models` | Encrypted model connections |
 
@@ -66,12 +66,12 @@ Build `forge`, `scheduler` and `runner` (and `models` at #12) as Go modules on M
 ### Binding graph and flows
 
 ```
-caddy ──(route)──▶ forge ──uses──▶ scheduler ──uses──▶ runner ──▶ socket-proxy
+caddy ──(route)──▶ forge ◀──uses── scheduler ──uses──▶ runner ──▶ socket-proxy
                      │                 │                  │
                      └─────────────────┴──── each uses its own postgresql database
 ```
 
-- **forge uses scheduler.** Push: a verified webhook event goes into `forge`'s outbox in the same transaction that records the `X-GitHub-Delivery` ID, then River delivers it to `scheduler`. Pull: `forge` long polls `scheduler` to claim GitHub commands (post this question, open this PR) under a lease, and marks each one complete.
+- **scheduler uses forge.** Pull: when idle, `scheduler` long polls `forge` to claim the next work item (an issue ready to run, with its answer if it has one) under a lease. Push: the run's result (done, question, failed, requests for other task types) goes into `scheduler`'s outbox in the same transaction that finishes the run, then River delivers it to `forge`, which applies it on GitHub. A verified webhook only updates `forge`'s own in memory work list; nothing is pushed to `scheduler`.
 - **scheduler uses runner.** Push: "start this run" goes into `scheduler`'s outbox in the same transaction that marks the run as dispatched. Pull: `scheduler` long polls `runner`'s outcome feed by cursor, and applies each outcome and its new cursor in one transaction.
 - The exact operations, paths and payloads belong to the features that need them (#4, #7, #8, #9). Every operation follows the three patterns below.
 
@@ -104,8 +104,8 @@ caddy ──(route)──▶ forge ──uses──▶ scheduler ──uses─�
 | Service | Image | Networks | Holds | Publishes |
 |---|---|---|---|---|
 | `caddy` | `caddy:2.11.7-alpine` | `edge` | TLS state volume | 80, 443 |
-| `forge` | built here | `edge`, `backend` | `forge` DB password, token for `scheduler` (GitHub App key and webhook secret with #4) | nothing; `:8080` |
-| `scheduler` | built here | `backend` | `scheduler` DB password, token for `runner`, clients dir with `forge`'s token | nothing; `:8080` |
+| `forge` | built here | `edge`, `backend` | `forge` DB password, clients dir with `scheduler`'s token (GitHub App key and webhook secret with #4) | nothing; `:8080` |
+| `scheduler` | built here | `backend` | `scheduler` DB password, token for `forge`, token for `runner` | nothing; `:8080` |
 | `runner` | built here | `backend`, `engine` | `runner` DB password, clients dir with `scheduler`'s token, `run-logs` volume | nothing; `:8080` |
 | `provision` | `postgres:18.6-alpine3.24`, command `sh /provision.sh`, user `70:70` | `backend` | the owner password and each service login's password | nothing |
 | `forge-migrate`, `scheduler-migrate`, `runner-migrate` | the service's own image, entrypoint `/app/migrate` | `backend` | that service's DB password (same file as the service) | nothing |
@@ -113,7 +113,7 @@ caddy ──(route)──▶ forge ──uses──▶ scheduler ──uses─�
 | `postgres` | `postgres:18.6-alpine3.24` | `backend` (internal) | `pgdata` volume, the owner password | nothing |
 
 - `backend` and `engine` are `internal: true`. `edge` is not internal and is `forge`'s way out to `api.github.com`. `scheduler` and `runner` have no internet access. Sandboxes never join any of these networks (detail: feature #5).
-- Start order: `postgres` healthy → `provision` exits 0 → the three `<service>-migrate` steps (independent of each other) each exit 0 → `runner` healthy (also after `socket-proxy` healthy) → `scheduler` healthy → `forge` healthy → `caddy`. Providers start before their consumers, matching the binding graph. The sdk enforces the same order on readiness: a consumer's `/readyz` stays 503 until its provider's `/readyz` answered once (sdk RDY-1); a provider going down later does not unready its consumer.
+- Start order: `postgres` healthy → `provision` exits 0 → the three `<service>-migrate` steps (independent of each other) each exit 0 → `runner` healthy (also after `socket-proxy` healthy) and `forge` healthy → `scheduler` healthy; `caddy` starts after `forge` is healthy. Providers start before their consumers, matching the binding graph. The sdk enforces the same order on readiness: a consumer's `/readyz` stays 503 until its provider's `/readyz` answered once (sdk RDY-1); a provider going down later does not unready its consumer.
 - Compose builds three images, each with the repo root as context and `dockerfile: services/<service>/Dockerfile`, tagged `adp/<service>:dev` by the service entry. Each `<service>-migrate` uses the same tag with `pull_policy: never`. The root `.dockerignore` excludes everything but `libs/` and `services/`.
 - `task up` runs `docker compose up -d --wait`, which creates the one shot steps again on every run.
 - A `:ro` flag on the socket mount protects nothing (the API still accepts writes), so the spec relies on the allowlist.
@@ -152,8 +152,8 @@ Every secret file is made with `openssl rand -hex 32` on the first `setup.sh` ru
 | `secrets/forge/db_password` | `forge`, `forge-migrate` (65532) | `/run/secrets/db_password` | `provision/adp_forge_password` |
 | `secrets/scheduler/db_password` | `scheduler`, `scheduler-migrate` (65532) | `/run/secrets/db_password` | `provision/adp_scheduler_password` |
 | `secrets/runner/db_password` | `runner`, `runner-migrate` (65532) | `/run/secrets/db_password` | `provision/adp_runner_password` |
-| `secrets/forge/scheduler_token` | `forge`, `binding-check` (65532) | `/run/secrets/scheduler_token` | `scheduler/clients/forge` |
-| `secrets/scheduler/clients/forge` | `scheduler` (65532) | `/run/secrets/clients/forge` | `forge/scheduler_token` |
+| `secrets/scheduler/forge_token` | `scheduler`, `binding-check` (65532) | `/run/secrets/forge_token` | `forge/clients/scheduler` |
+| `secrets/forge/clients/scheduler` | `forge` (65532) | `/run/secrets/clients/scheduler` | `scheduler/forge_token` |
 | `secrets/scheduler/runner_token` | `scheduler`, `binding-check` (65532) | `/run/secrets/runner_token` | `runner/clients/scheduler` |
 | `secrets/runner/clients/scheduler` | `runner` (65532) | `/run/secrets/clients/scheduler` | `scheduler/runner_token` |
 
@@ -162,10 +162,10 @@ Every secret file is made with `openssl rand -hex 32` on the first `setup.sh` ru
 - No password or token sits inside a URL or an environment variable.
 - Catalog entries (own env names get the `ADP_` prefix; `MP_INSTANCE` is the service name):
   - Every service: a `uses: postgresql` binding mapped to `ADP_DB_URL` (`postgres://postgres:5432`, never with credentials), `ADP_DB_NAME`, `ADP_DB_USER`, `ADP_DB_PASSWORD_FILE`, `ADP_DB_SSLMODE` (`disable` for now).
-  - `forge`: config `public-origin` (`ADP_PUBLIC_ORIGIN`, url), `proxy-hops` (`ADP_PROXY_HOPS`, int, default `1`, range 0 to 1); `uses: scheduler` (capability `adp-scheduler`, `client: http`, `ADP_SCHEDULER_URL` = `http://scheduler:8080`, `ADP_SCHEDULER_TOKEN_FILE`).
-  - `scheduler`: `provides: scheduler` (capability `adp-scheduler`, version `"1.0"`, `auth: binding-token`, clients dir env `ADP_CLIENTS_DIR` = `/run/secrets/clients`); `uses: runner` (capability `adp-runner`, `client: http`, `ADP_RUNNER_URL` = `http://runner:8080`, `ADP_RUNNER_TOKEN_FILE`).
+  - `forge`: config `public-origin` (`ADP_PUBLIC_ORIGIN`, url), `proxy-hops` (`ADP_PROXY_HOPS`, int, default `1`, range 0 to 1); `provides: forge` (capability `adp-forge`, version `"1.0"`, `auth: binding-token`, clients dir env `ADP_CLIENTS_DIR` = `/run/secrets/clients`). It uses nothing but `postgresql`.
+  - `scheduler`: `uses: forge` (capability `adp-forge`, `client: http`, `ADP_FORGE_URL` = `http://forge:8080`, `ADP_FORGE_TOKEN_FILE`) and `uses: runner` (capability `adp-runner`, `client: http`, `ADP_RUNNER_URL` = `http://runner:8080`, `ADP_RUNNER_TOKEN_FILE`). It provides nothing in Release 1 (an admin service arrives with #10 and #11).
   - `runner`: `provides: runner` (capability `adp-runner`, version `"1.0"`, `auth: binding-token`, `ADP_CLIENTS_DIR`); config `docker-host` (`ADP_DOCKER_HOST`, `tcp://socket-proxy:2375`), `sandbox-runtime` (`ADP_SANDBOX_RUNTIME`, enum `[runsc]`), `run-logs-dir` (`ADP_RUN_LOGS_DIR`, default `/var/lib/adp/run-logs`).
-  - `catalog/capabilities/adp-scheduler.yaml` and `adp-runner.yaml` follow ModularPlatform's `renderer.yaml`: fields `url` (url), `token` (secret, direction both), `ca` (certificate, optional). Their description names the contract file `contracts/openapi/<capability>.yaml`, which arrives with the first operation. The `provides` entries copy `renderer`'s shape too: `fields: {url: {platform: url}, token: {generate: true}, ca: {platform: ca}}`, which the sdk ignores today and the platform's checks need in Slice 7.
+  - `catalog/capabilities/adp-forge.yaml` and `adp-runner.yaml` follow ModularPlatform's `renderer.yaml`: fields `url` (url), `token` (secret, direction both), `ca` (certificate, optional). Their description names the contract file `contracts/openapi/<capability>.yaml`, which arrives with the first operation. The `provides` entries copy `renderer`'s shape too: `fields: {url: {platform: url}, token: {generate: true}, ca: {platform: ca}}`, which the sdk ignores today and the platform's checks need in Slice 7.
   - Each service keeps `internal/config/generate.go` with a `go:generate` line running `sdkgen` from the sdk module, declared with a `tool` directive in its `go.mod`, as `control` and `runner` do today.
   - `migrate` binaries are not catalog modules; they read plain env (`ADP_DB_HOST`, `ADP_DB_PORT`, `ADP_DB_NAME`, `ADP_DB_USER`, `ADP_DB_PASSWORD_FILE`). `provision` reads `ADP_PROVISION_*` env naming the host, owner user, and the services to provision, plus the password files.
 
@@ -187,7 +187,7 @@ go.work                         libs, services/forge, services/scheduler, servic
 Taskfile.yml
 .dockerignore                   build context is the repo root
 catalog/capabilities/postgresql.yaml     copied from ModularPlatform at the sdk pin's commit
-catalog/capabilities/adp-scheduler.yaml
+catalog/capabilities/adp-forge.yaml
 catalog/capabilities/adp-runner.yaml
 catalog/modules/{forge,scheduler,runner}/module.yaml
 libs/                           Go module github.com/racherom/ai-dev-platform/libs
@@ -261,9 +261,9 @@ Scaffold acceptance criteria for feature #1, revised for the service split. `/de
 - **AC-3**: When `GET /info` does not list `runsc`, `runner` logs `runsc runtime not registered; run setup.sh` and exits 1. `task check-proxy` shows a denied call such as `POST /v1.47/containers/x/exec` failing with 403 and `GET /_ping` succeeding.
 - **AC-4**: `forge`, `scheduler` and `runner` each connect with their own login to their own database, which holds their goose and River tables. A login connecting to another service's database, or to `postgres`, fails with `permission denied for database`. No service login is superuser or may create databases or roles.
 - **AC-5**: With the stack up, `task check-secrets` finds no secret value (passwords or binding tokens) in `docker compose config`, in `docker history` of any built image, in the `docker inspect` environment of any container (one shot steps included), or in `docker compose logs`. Each of the 12 secret files is mode `0400` and owned by the uid of the service that reads it. Rerunning `setup.sh` keeps every value.
-- **AC-6**: `forge`, `scheduler` and `runner` each boot on `sdk.Run` from their `catalog/modules/<service>/module.yaml`; a missing or invalid config value stops the service with a problem line, and `scheduler` or `runner` started with a clients directory that exists but is empty (`docker compose run --rm --no-deps -e ADP_CLIENTS_DIR=/tmp <service>`; `/tmp` is empty in the distroless image; with Postgres up and migrated, since the sdk checks it after setup) stops with the sdk's `missing` problem on `provides.scheduler.clients_dir` or `provides.runner.clients_dir` (the sdk names the provide key from `module.yaml`, not the capability; a folder that does not exist gives `invalid_binding` instead and does not prove this check). (`migrate` and `provision` are plain binaries or scripts and are not covered.)
+- **AC-6**: `forge`, `scheduler` and `runner` each boot on `sdk.Run` from their `catalog/modules/<service>/module.yaml`; a missing or invalid config value stops the service with a problem line, and `forge` or `runner` started with a clients directory that exists but is empty (`docker compose run --rm --no-deps -e ADP_CLIENTS_DIR=/tmp <service>`; `/tmp` is empty in the distroless image; with Postgres up and migrated, since the sdk checks it after setup) stops with the sdk's `missing` problem on `provides.forge.clients_dir` or `provides.runner.clients_dir` (the sdk names the provide key from `module.yaml`, not the capability; a folder that does not exist gives `invalid_binding` instead and does not prove this check). (`migrate` and `provision` are plain binaries or scripts and are not covered.)
 - **AC-7**: `task build` builds `adp/forge:dev`, `adp/scheduler:dev` and `adp/runner:dev` from the repo root context, `task generate` leaves no diff, and `task test` (`go test -race` on every module in `go.work`) passes, including the proxy allowlist table test and a `libs/dbmigrate` test against a real Postgres behind its build tag.
-- **AC-8**: The binding graph has no cycle: the catalog entries declare only `forge` uses `scheduler` and `scheduler` uses `runner`. With the stack up, `task check-bindings` (`docker compose --profile checks run --rm binding-check`: `curlimages/curl` as uid 65532 on `backend`, depending on healthy `scheduler` and `runner`, reading the two token files listed in the secrets table) calls `GET /v1/binding-check` on both services. `scheduler` with `forge`'s token and `runner` with `scheduler`'s token answer 404 (token accepted, no route; the scaffold registers no catch all route). On each service, no token, a wrong token, and the other service's token answer 401, and `/healthz` answers 200 without a token. Once #4 or #7 add routes, the script keeps the unrouted probe path.
+- **AC-8**: The binding graph has no cycle: the catalog entries declare only `scheduler` uses `forge` and `scheduler` uses `runner`. With the stack up, `task check-bindings` (`docker compose --profile checks run --rm binding-check`: `curlimages/curl` as uid 65532 on `backend`, depending on healthy `forge` and `runner`, reading the two token files listed in the secrets table) calls `GET /v1/binding-check` on both services. `forge` with `scheduler`'s token and `runner` with `scheduler`'s token answer 404 (token accepted, no route; the scaffold registers no catch all route). On each service, no token, a wrong token, and the other service's token answer 401, and `/healthz` answers 200 without a token. Once #4 or #7 add routes, the script keeps the unrouted probe path.
 
 ## Migration plan
 
@@ -280,7 +280,7 @@ Scaffold acceptance criteria for feature #1, revised for the service split. `/de
 ## Consequences
 
 **Positive**:
-- Each credential lives in exactly one small process: GitHub keys only in `forge`, engine access only in `runner`, model keys only in `models`. `scheduler`, the brain, holds nothing an attacker wants beyond one internal token.
+- Each credential lives in exactly one small process: GitHub keys only in `forge`, engine access only in `runner`, model keys only in `models`. `scheduler`, the brain, holds nothing an attacker wants beyond two internal tokens.
 - Slice 7 becomes registration: every service is already one module with its own database binding, provides and uses entries, binding tokens checked by the sdk, and a graph the platform's checks accept.
 - Services deploy on their own: a contract versioned per capability and providers starting before consumers mean `runner` can change without touching `forge`.
 - One Postgres server still backs everything. A `pg_dumpall` plus `run-logs` plus `secrets/` restores the whole platform.
@@ -310,9 +310,10 @@ Scaffold acceptance criteria for feature #1, revised for the service split. `/de
 - [ ] Ask ModularPlatform to start tagging `sdk/vX.Y.Z`, then switch this repo's pin from a pseudo version to a tag.
 - [ ] Before Slice 7, decide how images reach the managed platform (a ghcr.io pipeline or local tags).
 - [ ] Before Slice 7, decide how a module's `migrate` step runs on the platform (a per module init step in ModularPlatform, or migrations at service start), and replace `provision.sh` with the platform's own `postgresql-provisioner`.
-- [ ] Before Slice 7, register `adp-scheduler`, `adp-runner` (and `adp-models`) as capabilities the platform catalog accepts.
+- [ ] Before Slice 7, register `adp-forge`, `adp-runner` (and `adp-models`) as capabilities the platform catalog accepts.
 - [ ] Feature #3 designs one data model per service (`forge`, `scheduler`, `runner`) and the idempotency key and feed counter tables the patterns above need.
-- [ ] Features #4 and #7 write the first contracts (`contracts/openapi/adp-scheduler.yaml`, `adp-runner.yaml`), add the `contracts/` module and `libs/outbox`, and record each `X-GitHub-Delivery` ID once (unique key) so a redelivered webhook does nothing twice.
+- [ ] Features #4 and #7 write the first contracts (`contracts/openapi/adp-forge.yaml`, `adp-runner.yaml`), add the `contracts/` module and `libs/outbox`, and record each `X-GitHub-Delivery` ID once (unique key) so a redelivered webhook does nothing twice.
+- [ ] Spec 0002 reversed the call direction (`scheduler` uses `forge`). The built scaffold must follow: swap the `uses` and `provides` entries in `catalog/modules/{forge,scheduler}/module.yaml`, rename the capability file to `adp-forge.yaml`, move the token files and clients mounts in `compose.yaml`, `setup.sh` and `check-secrets.sh` (`secrets/scheduler/forge_token`, `secrets/forge/clients/scheduler`), change the start order, point `check-bindings.sh` at `forge` and `runner`, and update `verify.md` (Bindings section and the AC-6 empty clients directory step). `/develop` owns this; run `task check-bindings` after.
 - [ ] Feature #5 tightens the socket proxy allowlist, defines the per run sandbox network, egress, resource limits and cleanup, and decides on body filtering for container creates (or accepts that risk in writing).
 - [ ] Feature #6 decides how the Claude credential reaches a sandbox until `models` exists, and which `claude -p` flags and permission mode runs use.
 - [ ] Feature #12 decides whether `runner` or `scheduler` uses `models`, keeping the graph free of cycles.
