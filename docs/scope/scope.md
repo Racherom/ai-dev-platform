@@ -70,13 +70,13 @@ spec [0001](../specs/0001-stack-architecture/index.md) (Follow-up) · code in `l
 ### 27. Stack without a database · in-progress
 Rework the scaffold for an MVP with one repo and no database: decide which services stay, and what leaves the stack for now (Postgres, the job queue, migrations, `provision`). Revises spec 0001.
 **Done when:** `task up` boots the stack with no database container, the only settings it needs are the repo URL, an SSH key, an API token and the platform account's login (plus the Claude credential from #6), and a fresh host with those values picks up where the last one stopped.
-spec [0003](../specs/0003-stack-without-database/index.md) (supersedes 0001)
+spec [0003](../specs/0003-stack-without-database/index.md) (supersedes 0001) · code in `services/control/`, `services/runner/`, `deploy/compose/`, `catalog/modules/`
 - [x] Design it (spec): `/architect stack without a database`
-- [ ] Build it: `/develop stack without a database`
-  - [ ] Remove the database layer and merge `forge` and `scheduler` into `control`; two catalog entries, `govulncheck` (AC-6, AC-8)
-  - [ ] Compose and images: three services, no ports, the two workspace volumes and `run-logs` owned by 65532, health and start order (AC-1, AC-7)
-  - [ ] `setup.sh` for the four values and four secret files, plus the check scripts (AC-2, AC-5, AC-6)
-  - [ ] `control` start sequence: live runs first, GitHub and SSH checks, the outage and rate limit retry, open or clone the workspace (AC-3, AC-4)
+- [x] Build it: `/develop stack without a database`
+  - [x] Remove the database layer and merge `forge` and `scheduler` into `control`; two catalog entries, `govulncheck` (AC-6, AC-8)
+  - [x] Compose and images: three services, no ports, the two workspace volumes and `run-logs` owned by 65532, health and start order (AC-1, AC-7)
+  - [x] `setup.sh` for the four values and four secret files, plus the check scripts (AC-2, AC-5, AC-6)
+  - [x] `control` start sequence: live runs first, GitHub and SSH checks, the outage and rate limit retry, open or clone the workspace (AC-3, AC-4)
 - [ ] Verify it: `/check verify stack without a database`
 - [ ] Test it: `/test stack without a database`
 

@@ -2,7 +2,7 @@ apiVersion: modular-platform/v1
 kind: Module
 name: runner
 description: Starts each agent run in a gVisor sandbox and records its outcome.
-# built on the host by `task build` (spec 0001, Images); Slice 7 decides how images reach the platform
+# built on the host by `task build` (spec 0003, Images); Slice 7 decides how images reach the platform
 image: adp/runner:dev
 runtime: sdk
 healthcheck:
@@ -22,16 +22,6 @@ provides:
       ca: {platform: ca}
     env:
       token: ADP_CLIENTS_DIR
-uses:
-  postgresql:
-    capability: postgresql
-    client: postgresql
-    env:
-      url: ADP_DB_URL
-      database: ADP_DB_NAME
-      user: ADP_DB_USER
-      password: ADP_DB_PASSWORD_FILE
-      sslmode: ADP_DB_SSLMODE
 config:
   docker-host:
     env: ADP_DOCKER_HOST
@@ -49,3 +39,15 @@ config:
     default: /var/lib/adp/run-logs
     pattern: "/.*"
     description: Absolute folder on the run-logs volume where each run's log file lands.
+  workspace-volume:
+    env: ADP_WORKSPACE_VOLUME
+    type: string
+    default: adp-workspace
+    pattern: "[a-zA-Z0-9][a-zA-Z0-9_.-]*"
+    description: Name of the volume each sandbox mounts read write at /workspace; never a host path.
+  gitdir-volume:
+    env: ADP_GITDIR_VOLUME
+    type: string
+    default: adp-gitdir
+    pattern: "[a-zA-Z0-9][a-zA-Z0-9_.-]*"
+    description: Name of the volume each sandbox mounts read only at /workspace/.git; never a host path.

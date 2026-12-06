@@ -1,0 +1,59 @@
+apiVersion: modular-platform/v1
+kind: Module
+name: control
+description: The platform account on GitHub; holds the API token and the SSH key, polls for work and does every git step.
+# built on the host by `task build` (spec 0003, Images); Slice 7 decides how images reach the platform
+image: adp/control:dev
+runtime: sdk
+# spec 0003, Health checks: ready only after the start checks and the clone passed
+healthcheck:
+  test: ["CMD", "/app/control", "healthcheck"]
+  interval: 10s
+  timeout: 3s
+  retries: 6
+  start_period: 5m
+uses:
+  runner:
+    capability: adp-runner
+    client: http
+    env:
+      url: ADP_RUNNER_URL
+      token: ADP_RUNNER_TOKEN_FILE
+config:
+  repo-url:
+    env: ADP_REPO_URL
+    type: string
+    # git@<host>:<owner>/<name>.git, ssh://git@<host>[:port]/<owner>/<name>.git, or a file:// path
+    # for tests; control checks the host against github-api-url at start (spec 0003, Value sourcing)
+    pattern: 'git@[a-z0-9.-]+:[A-Za-z0-9-]+/[A-Za-z0-9._-]+\.git|ssh://git@[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9-]+/[A-Za-z0-9._-]+\.git|file:///.+'
+    description: The SSH URL of the one repo the platform works on, like git@github.com:owner/name.git.
+  github-api-url:
+    env: ADP_GITHUB_API_URL
+    type: url
+    default: https://api.github.com/
+    description: The base URL of the GitHub REST API; only tests point it at a fake.
+  platform-login:
+    env: ADP_PLATFORM_LOGIN
+    type: string
+    pattern: "[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?"
+    description: The GitHub login of the platform account, the one you assign work to; the API token must belong to it.
+  github-token:
+    env: ADP_GITHUB_TOKEN
+    type: secret
+    description: The API token of the platform account for issues and pull requests; read from a file only.
+  ssh-key:
+    env: ADP_SSH_KEY
+    type: secret
+    description: An unencrypted ed25519 or RSA private key the platform account clones and pushes with; read from a file only.
+  poll-interval:
+    env: ADP_POLL_INTERVAL
+    type: duration
+    default: 30s
+    min: 10s
+    description: How often control reads GitHub while no run is live.
+  workspace-dir:
+    env: ADP_WORKSPACE_DIR
+    type: string
+    default: /var/lib/adp/workspace
+    pattern: "/.*"
+    description: Absolute folder of the repo checkout; its .git folder is the separate gitdir volume.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `task check-secrets` (spec 0001, AC-5). Run with sudo: it has to read the secret files. It never
+# `task check-secrets` (spec 0003, AC-5). Run with sudo: it has to read the secret files. It never
 # prints a value; a hit names only the file and where it showed up.
 #   1. no secret value in `docker compose config`, image history, container env or compose logs
 #   2. each secret file is mode 0400 and owned by the one uid that reads it
@@ -14,20 +14,12 @@ fail=0
 
 [ "$(id -u)" -eq 0 ] || { echo "check-secrets: run me with sudo (task check-secrets)" >&2; exit 1; }
 
-# the 12 files of spec 0001, "Secrets and config per service", and the uid that reads each
+# the four files of spec 0003, "Secrets and config", and the uid that reads each
 declare -A owner=(
-	[postgres/adp_owner_password]=70
-	[provision/adp_owner_password]=70
-	[provision/adp_forge_password]=70
-	[provision/adp_scheduler_password]=70
-	[provision/adp_runner_password]=70
-	[forge/db_password]=65532
-	[scheduler/db_password]=65532
-	[runner/db_password]=65532
-	[forge/scheduler_token]=65532
-	[scheduler/clients/forge]=65532
-	[scheduler/runner_token]=65532
-	[runner/clients/scheduler]=65532
+	[control/github_token]=65532
+	[control/ssh_key]=65532
+	[control/runner_token]=65532
+	[runner/clients/control]=65532
 )
 
 # 2. mode and owner
@@ -44,7 +36,7 @@ haystack=$(mktemp)
 trap 'rm -f "$haystack"' EXIT
 {
 	echo "== compose config"; "${compose[@]}" config
-	for img in adp/forge:dev adp/scheduler:dev adp/runner:dev; do
+	for img in adp/control:dev adp/runner:dev; do
 		echo "== history $img"; docker history --no-trunc --format '{{.CreatedBy}}' "$img"
 		echo "== image env $img"; docker image inspect --format '{{json .Config.Env}}' "$img"
 	done
@@ -53,9 +45,12 @@ trap 'rm -f "$haystack"' EXIT
 	done
 	echo "== logs"; "${compose[@]}" logs --no-color
 } >"$haystack" 2>&1
+# needles <file>: the lines of a secret to search for, without blank lines and PEM armor, so a
+# multi line key is found even when only part of it leaked
+needles() { grep -vxE -e '' -e '-----(BEGIN|END) [A-Z ]+-----' "$1" || true; }
 for f in "${!owner[@]}"; do
 	[ -f "$secrets/$f" ] || continue
-	if grep -qF -- "$(cat "$secrets/$f")" "$haystack"; then
+	if grep -qF -f <(needles "$secrets/$f") "$haystack"; then
 		echo "FAIL  the value of secrets/$f shows up in compose config, an image, an env or the logs"
 		fail=1
 	else

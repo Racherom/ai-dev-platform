@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.4"
           cache-dependency-path: "**/go.sum"
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
@@ -31,10 +31,12 @@ jobs:
           task generate
           git diff --exit-code || { echo "::error::run task generate and commit the result"; exit 1; }
       - run: task lint
-      # includes the integration tests, which start Postgres in Docker (preinstalled on the runner)
       - run: task test
+      # a pinned dependency with a known vulnerability in reachable code fails the build (spec 0003, CI)
+      - run: task vulncheck
       # compose wants the values task setup writes on a host; the image build uses none of them
       - run: task build
         env:
-          ADP_PUBLIC_HOST: ci.localhost
+          ADP_REPO_URL: git@github.com:ci/ci.git
+          ADP_PLATFORM_LOGIN: ci
           DOCKER_GID: "999"

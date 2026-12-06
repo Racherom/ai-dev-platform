@@ -28,16 +28,12 @@ func fakeEngine(t *testing.T, runtimes string) string {
 	return "tcp://" + strings.TrimPrefix(srv.URL, "http://")
 }
 
-// schedulerToken is scheduler's binding token for runner in these tests.
-const schedulerToken = "scheduler-token-for-runner-0123456789abcd"
+// controlToken is control's binding token for runner in these tests.
+const controlToken = "control-token-for-runner-0123456789abcdef"
 
 func validEnv(t *testing.T, dockerHost string) map[string]string {
 	t.Helper()
 	dir := t.TempDir()
-	pw := filepath.Join(dir, "db_password")
-	if err := os.WriteFile(pw, []byte("not-a-real-password\n"), 0o400); err != nil {
-		t.Fatal(err)
-	}
 	logs := filepath.Join(dir, "run-logs")
 	if err := os.Mkdir(logs, 0o700); err != nil {
 		t.Fatal(err)
@@ -46,19 +42,14 @@ func validEnv(t *testing.T, dockerHost string) map[string]string {
 	if err := os.Mkdir(clients, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(clients, "scheduler"), []byte(schedulerToken+"\n"), 0o400); err != nil {
+	if err := os.WriteFile(filepath.Join(clients, "control"), []byte(controlToken+"\n"), 0o400); err != nil {
 		t.Fatal(err)
 	}
 	return map[string]string{
-		"MP_INSTANCE":          "runner",
-		"ADP_DOCKER_HOST":      dockerHost,
-		"ADP_RUN_LOGS_DIR":     logs,
-		"ADP_DB_URL":           "postgres://127.0.0.1:1",
-		"ADP_DB_NAME":          "runner",
-		"ADP_DB_USER":          "adp_runner",
-		"ADP_DB_PASSWORD_FILE": pw,
-		"ADP_DB_SSLMODE":       "disable",
-		"ADP_CLIENTS_DIR":      clients,
+		"MP_INSTANCE":      "runner",
+		"ADP_DOCKER_HOST":  dockerHost,
+		"ADP_RUN_LOGS_DIR": logs,
+		"ADP_CLIENTS_DIR":  clients,
 	}
 }
 
@@ -92,7 +83,7 @@ func build(t *testing.T, env map[string]string) (http.Handler, string, error) {
 }
 
 // AC-6, AC-8: with runsc listed and a good config, runner boots; health needs no token, every
-// other path needs scheduler's token, and with it an unrouted path answers 404.
+// other path needs control's token, and with it an unrouted path answers 404.
 func TestBoots(t *testing.T) {
 	h, logs, err := build(t, validEnv(t, fakeEngine(t, `{"runc":{},"runsc":{}}`)))
 	if err != nil {
@@ -103,7 +94,7 @@ func TestBoots(t *testing.T) {
 		want             int
 	}{
 		{"health without token", "/healthz", "", http.StatusOK},
-		{"scheduler's token", "/v1/binding-check", "Bearer " + schedulerToken, http.StatusNotFound},
+		{"control's token", "/v1/binding-check", "Bearer " + controlToken, http.StatusNotFound},
 		{"no token", "/v1/binding-check", "", http.StatusUnauthorized},
 		{"wrong token", "/v1/binding-check", "Bearer " + strings.Repeat("x", 40), http.StatusUnauthorized},
 	}
@@ -120,7 +111,7 @@ func TestBoots(t *testing.T) {
 			}
 		})
 	}
-	if strings.Contains(logs, schedulerToken) {
+	if strings.Contains(logs, controlToken) {
 		t.Errorf("the token reached a log line: %s", logs)
 	}
 }
@@ -165,6 +156,14 @@ func TestRefusesBadConfig(t *testing.T) {
 		"empty clients dir": {
 			func(e map[string]string) { e["ADP_CLIENTS_DIR"] = e["ADP_RUN_LOGS_DIR"] },
 			"config: provides.runner.clients_dir (ADP_CLIENTS_DIR): missing",
+		},
+		"volume as a host path": {
+			func(e map[string]string) { e["ADP_WORKSPACE_VOLUME"] = "/var/lib/docker/volumes/x" },
+			"config: workspace-volume (ADP_WORKSPACE_VOLUME): no_match",
+		},
+		"volume as a parent segment": {
+			func(e map[string]string) { e["ADP_GITDIR_VOLUME"] = ".." },
+			"config: gitdir-volume (ADP_GITDIR_VOLUME): no_match",
 		},
 		"logs dir missing": {
 			func(e map[string]string) { e["ADP_RUN_LOGS_DIR"] = "/nonexistent/run-logs" },

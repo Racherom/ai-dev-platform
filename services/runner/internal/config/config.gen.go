@@ -6,9 +6,7 @@ import (
 	"context"
 	"net/url"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/racherom/modular-platform/sdk"
-	"github.com/racherom/modular-platform/sdk/pg"
 )
 
 // SandboxRuntime is a value of sandbox-runtime.
@@ -31,6 +29,11 @@ func (c Config) DockerHost(ctx context.Context) (*url.URL, error) {
 	return &u, nil
 }
 
+// GitdirVolume is name of the volume each sandbox mounts read only at /workspace/.git; never a host path.
+func (c Config) GitdirVolume(ctx context.Context) (string, error) {
+	return sdk.Value[string](ctx, c.v, "gitdir-volume")
+}
+
 // RunLogsDir is absolute folder on the run-logs volume where each run's log file lands.
 func (c Config) RunLogsDir(ctx context.Context) (string, error) {
 	return sdk.Value[string](ctx, c.v, "run-logs-dir")
@@ -42,25 +45,24 @@ func (c Config) SandboxRuntime(ctx context.Context) (SandboxRuntime, error) {
 	return SandboxRuntime(s), err
 }
 
-// Uses holds the runner module's bindings; read them only through the getters.
-type Uses struct{ b *sdk.Bindings }
-
-// Postgresql is the client of the postgresql binding.
-func (u Uses) Postgresql(ctx context.Context) (*pgxpool.Pool, error) {
-	return sdk.Client[*pgxpool.Pool](ctx, u.b, "postgresql")
+// WorkspaceVolume is name of the volume each sandbox mounts read write at /workspace; never a host path.
+func (c Config) WorkspaceVolume(ctx context.Context) (string, error) {
+	return sdk.Value[string](ctx, c.v, "workspace-volume")
 }
+
+// Uses holds the runner module's bindings (none).
+type Uses struct{}
 
 // Module is the declaration sdk.Run loads.
 var Module = sdk.Declaration[Config, Uses]{
 	Name: "runner",
 	Values: []sdk.ValueSpec{
 		{Name: "docker-host", Env: "ADP_DOCKER_HOST", Type: "url", Description: "Address of the Docker socket proxy, like tcp://socket-proxy:2375; never the raw socket."},
+		{Name: "gitdir-volume", Env: "ADP_GITDIR_VOLUME", Type: "string", Default: "adp-gitdir", Pattern: "[a-zA-Z0-9][a-zA-Z0-9_.-]*", Description: "Name of the volume each sandbox mounts read only at /workspace/.git; never a host path."},
 		{Name: "run-logs-dir", Env: "ADP_RUN_LOGS_DIR", Type: "string", Default: "/var/lib/adp/run-logs", Pattern: "/.*", Description: "Absolute folder on the run-logs volume where each run's log file lands."},
 		{Name: "sandbox-runtime", Env: "ADP_SANDBOX_RUNTIME", Type: "enum", Default: "runsc", Values: []string{"runsc"}, Description: "The OCI runtime every sandbox starts with; runner refuses to start without it."},
-	},
-	Bindings: []sdk.BindingSpec{
-		{Capability: "postgresql", Client: "postgresql", Env: map[string]string{"database": "ADP_DB_NAME", "password_file": "ADP_DB_PASSWORD_FILE", "sslmode": "ADP_DB_SSLMODE", "url": "ADP_DB_URL", "user": "ADP_DB_USER"}, Open: pg.Open},
+		{Name: "workspace-volume", Env: "ADP_WORKSPACE_VOLUME", Type: "string", Default: "adp-workspace", Pattern: "[a-zA-Z0-9][a-zA-Z0-9_.-]*", Description: "Name of the volume each sandbox mounts read write at /workspace; never a host path."},
 	},
 	Provides: &sdk.ProvideSpec{Capability: "runner", Auth: "binding-token", ClientsDirEnv: "ADP_CLIENTS_DIR"},
-	New:      func(v *sdk.Values, b *sdk.Bindings) (Config, Uses) { return Config{v}, Uses{b} },
+	New:      func(v *sdk.Values, _ *sdk.Bindings) (Config, Uses) { return Config{v}, Uses{} },
 }

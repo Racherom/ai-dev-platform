@@ -1,7 +1,7 @@
-// Command runner is the only service that may start containers (spec 0001). Only scheduler may
+// Command runner is the only service that may start containers (spec 0003). Only control may
 // call it, with its binding token. The scaffold boots on the sdk, refuses to start unless the
-// engine lists the sandbox runtime, and serves health only; features #5 and #6 add the sandbox and
-// the agent run.
+// engine lists the sandbox runtime, and lists its runs for control's start (GET /v1/runs); features
+// #5 and #6 add the sandbox and the agent run.
 package main
 
 import (
@@ -14,7 +14,6 @@ import (
 
 	"github.com/racherom/modular-platform/sdk"
 
-	"github.com/racherom/ai-dev-platform/libs/dbmigrate"
 	"github.com/racherom/ai-dev-platform/services/runner/internal/config"
 	"github.com/racherom/ai-dev-platform/services/runner/internal/sandbox"
 )
@@ -36,14 +35,6 @@ func setup(ctx context.Context, m *sdk.Module[config.Config, config.Uses]) (http
 	if err != nil {
 		return nil, fmt.Errorf("run logs dir: %w", err)
 	}
-	pool, err := m.Uses.Postgresql(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("postgresql: %w", err)
-	}
-	if err := dbmigrate.RequireRiver(ctx, pool, m.Log, "runner-migrate"); err != nil {
-		return nil, err
-	}
-
 	engine, err := sandbox.NewEngine(host, nil)
 	if err != nil {
 		return nil, refuse(ctx, m.Log, "docker host refused", err)
@@ -58,8 +49,8 @@ func setup(ctx context.Context, m *sdk.Module[config.Config, config.Uses]) (http
 	if err := checkWritable(logsDir); err != nil {
 		return nil, refuse(ctx, m.Log, "run logs dir not writable", err)
 	}
-	// No routes yet: a call with scheduler's token answers 404 until features #5 and #7 add them.
-	return http.NewServeMux(), nil
+	// Only GET /v1/runs so far; every other path answers 404 until features #5 and #7 add them.
+	return sandbox.Routes(engine, m.Log), nil
 }
 
 // refuse logs why the start stops and returns an error the sdk does not log a second time.
