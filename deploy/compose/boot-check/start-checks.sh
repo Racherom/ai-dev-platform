@@ -26,10 +26,11 @@ control_logs() { "${stack[@]}" logs --no-color --no-log-prefix control; }
 stops() {
 	local name=$1 check=$2 id code logs line
 	scenario "$name"
-	"${stack[@]}" up -d --no-deps --force-recreate control
-	id=$("${stack[@]}" ps -q control)
-	# no restart, so the container stays exited with its code
+	# create, set no restart, then start: updating a container that restarts races its restart
+	"${stack[@]}" up --no-start --no-deps --force-recreate control
+	id=$("${stack[@]}" ps -a -q control)
 	docker update --restart=no "$id" >/dev/null
+	docker start "$id" >/dev/null
 	code=$(timeout 180 docker wait "$id" || echo "still running after 180s")
 	if [ "$code" = 1 ]; then pass "$name: control exits 1"; else fail "$name: control exit $code, want 1"; fi
 	logs=$(control_logs)

@@ -25,9 +25,11 @@ fi
 pass "Docker no longer lists runsc"
 
 "${stack[@]}" up -d --wait --wait-timeout 120 socket-proxy
-"${stack[@]}" up -d --no-deps --force-recreate runner
-id=$("${stack[@]}" ps -q runner)
+# create, set no restart, then start: updating a container that restarts races its restart
+"${stack[@]}" up --no-start --no-deps --force-recreate runner
+id=$("${stack[@]}" ps -a -q runner)
 docker update --restart=no "$id" >/dev/null
+docker start "$id" >/dev/null
 code=$(timeout 120 docker wait "$id" || echo "still running after 120s")
 if [ "$code" = 1 ]; then pass "runner exits 1 without runsc"; else fail "runner exit $code, want 1"; fi
 if "${stack[@]}" logs --no-color --no-log-prefix runner | grep -qF '"msg":"runsc runtime not registered; run setup.sh"'; then

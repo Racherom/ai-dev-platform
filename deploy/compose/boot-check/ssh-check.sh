@@ -51,9 +51,11 @@ trap 'rm -rf "$key_dir"' EXIT
 ssh-keygen -q -t ed25519 -N "" -C adp-unknown -f "$key_dir/ssh_key"
 sudo install -m 0400 -o 65532 -g 65532 "$key_dir/ssh_key" "$root/secrets/control/ssh_key"
 # a new container, so compose mounts the new key file; no restart, so it stays exited with its code
-"${stack[@]}" up -d --no-deps --force-recreate control
-id=$("${stack[@]}" ps -q control)
+# create, set no restart, then start: updating a container that restarts races its restart
+"${stack[@]}" up --no-start --no-deps --force-recreate control
+id=$("${stack[@]}" ps -a -q control)
 docker update --restart=no "$id" >/dev/null
+docker start "$id" >/dev/null
 code=$(timeout 180 docker wait "$id" || echo "still running after 180s")
 if [ "$code" = 1 ]; then pass "control exits 1 with an unknown SSH key"; else fail "control exit: $code, want 1"; fi
 logs=$("${stack[@]}" logs --no-color --no-log-prefix control)
