@@ -66,6 +66,8 @@ jobs:
         with:
           version: 3.54.0
 
+      - name: Setup stops on a host without runsc (AC-1)
+        run: deploy/compose/boot-check/setup-checks.sh no-runsc
       # task setup and runner both stop unless Docker lists runsc
       - name: Install gVisor and register runsc with Docker
         run: |
@@ -78,6 +80,9 @@ jobs:
           docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'
       - name: Make the bare repo, token and SSH key
         run: deploy/compose/boot-check/fixtures.sh "$RUNNER_TEMP/boot"
+      # leaves no .env and no secrets/, so the next step sets up afresh
+      - name: Setup stops on bad values, asks four things on a terminal, keeps all on a rerun (AC-2)
+        run: deploy/compose/boot-check/setup-checks.sh values "$RUNNER_TEMP/boot"
       - name: Set up without a prompt (AC-2)
         run: task setup </dev/null
         env:
@@ -92,9 +97,20 @@ jobs:
         run: deploy/compose/boot-check/check.sh
       - name: No secret leaks, secret file modes, setup rerun keeps values (AC-5)
         run: task check-secrets
-      # last: it moves the repo URL to the fake git host and swaps in an unknown SSH key
+      - name: Binding tokens (AC-6)
+        run: task check-bindings
+      - name: Socket proxy allowlist (AC-7)
+        run: task check-proxy
+      - name: Runner mounts, fresh volumes, a live run left alone (AC-4, AC-5)
+        run: deploy/compose/boot-check/stack-checks.sh
+      - name: Bad token, other login, no repo, no push stop control; outage and rate limit retry (AC-3)
+        run: deploy/compose/boot-check/start-checks.sh
+      # it moves the repo URL to the fake git host and swaps in an unknown SSH key
       - name: SSH ls-remote and clone, then an unknown SSH key stops control (AC-3, AC-4)
         run: deploy/compose/boot-check/ssh-check.sh
+      # last: it removes runsc from the Docker engine
+      - name: Runner stops on an engine without runsc (AC-7)
+        run: deploy/compose/boot-check/runsc-check.sh
       - name: Show the stack
         if: failure()
         run: |

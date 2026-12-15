@@ -5,6 +5,7 @@
 #   - a throwaway API token and SSH key in <dir>, for task setup's ADP_SETUP_* variables
 #   - for the fake git host (fake-git, ssh-check.sh): its host key and the authorized key (the
 #     key above) in boot-check/fake-git-keys, and the fake GitHub's /meta naming that host key
+#   - an empty scenario file for the fake GitHub (boot-check/scenario/name)
 # Neither the token nor the key reaches a real service. A rerun replaces everything.
 # Usage: fixtures.sh <dir>
 set -euo pipefail
@@ -38,4 +39,8 @@ cp "$out/ssh_key.pub" "$keys/authorized_keys"
 # the fake-git entrypoint copies them into place as root
 chmod -R a+rX "$keys"
 printf '{"ssh_keys":["%s"]}\n' "$(cut -d' ' -f1,2 "$keys/host_ed25519.pub")" >"$here/github/meta"
+# the fake GitHub's scenario (start-checks.sh writes it); empty means every answer is good
+mkdir -p "$here/scenario"
+: >"$here/scenario/name"
+chmod -R a+rX "$here/scenario"
 echo "fixtures: repo file:///srv/git/ci/boot.git (in control), token and key in $out"

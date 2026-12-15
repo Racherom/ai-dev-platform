@@ -17,3 +17,5 @@
 # the boot check's fake git host keys and the /meta naming them (fixtures.sh)
 /deploy/compose/boot-check/fake-git-keys/
 /deploy/compose/boot-check/github/meta
+# the fake GitHub's scenario (fixtures.sh, start-checks.sh)
+/deploy/compose/boot-check/scenario/
