@@ -6,6 +6,14 @@ A self hosted control plane, in the spirit of Paperclip, that runs the Agent Ski
 **Workflow:** Beta (after `/develop`: `/check verify`, then `/test`). The project default level of rigor. `/architect` is the recommended first stop for a feature with a real decision, but skippable when you already know the build. Features that hold credentials or run agent code carry `· GA`.
 **Principle: code decides, agents do.** No agent ever starts just to look for work. Plain code finds what work exists, what is unblocked and what goes first, and starts an agent only for a real task. Where judgment is truly needed to place work (user issues), a small cheap agent classifies it once, and plain code takes over again.
 **Principle: work like a human.** The agent uses the same mechanics a person would, so you and the agent can work on the same repo side by side: git over SSH, branches, commits, pull requests, issues, assignees and comments. Everything needed to understand or continue the work lives in the repo or in the issues, never behind an id that only a server knows. For the MVP (one repo, Release 1) there is no database: the repo URL, an SSH key, an API token and the platform account's login (the identity you assign work to) are all it needs. Later slices may bring a database back where their spec shows the need.
+**Goals.** Why this platform exists. Use them to judge every feature:
+1. **Runs on a server.** Agents work on a server, so your own computer stays free.
+2. **Questions never stall the work.** When an agent needs your decision, it asks on GitHub, and the platform keeps working on everything that does not wait on the answer.
+3. **No lock in to one provider.** You choose the model for each kind of task, so you are not tied to one company's pricing. This comes after Release 1 (#12, #13): Release 1 ships as fast as possible, with one model, so the platform can build the rest of itself.
+4. **As few AI calls and tokens as possible.** Plain code does everything code can do. An agent starts only for a real task.
+5. **One source of truth.** The repo and GitHub hold all state. The agent commits, pushes and uses GitHub's own features (issues, assignees, comments, pull requests), so no second copy can drift out of sync.
+
+GitHub's hosted coding agents (the Copilot cloud agent, partner agents on Agent HQ, custom environments) cover goals 1 and 5. They bill every session through one GitHub plan and leave you little control over model or token use, so they miss goals 3 and 4. At most they could become one model source among others later, never the platform itself.
 
 _These are recommendations to keep your build orderly, not requirements. Skip anything that does not fit: if you already know how to build a feature, use `/develop` and skip `/architect`. You decide when a feature is `done`._
 
