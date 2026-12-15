@@ -85,7 +85,7 @@ spec [0003](../specs/0003-stack-without-database/index.md) (supersedes 0001) · 
   - [x] Compose and images: three services, no ports, the two workspace volumes and `run-logs` owned by 65532, health and start order (AC-1, AC-7)
   - [x] `setup.sh` for the four values and four secret files, plus the check scripts (AC-2, AC-5, AC-6)
   - [x] `control` start sequence: live runs first, GitHub and SSH checks, the outage and rate limit retry, open or clone the workspace (AC-3, AC-4)
-- [ ] Verify it: `/check verify stack without a database`
+- [x] Verify it: `/check verify stack without a database`
 - [x] Test it: `/test stack without a database`
 
 ### 28. Work like a human on GitHub · in-progress
