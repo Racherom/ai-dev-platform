@@ -54,6 +54,7 @@ if "${stack[@]}" up -d --wait --wait-timeout 300 control; then
 	pass "control is healthy with ADP_REPO_URL=$ssh_form"
 else
 	fail "control did not turn healthy with ADP_REPO_URL=$ssh_form"
+	"${stack[@]}" logs --no-color --no-log-prefix control | tail -n 20 >&2
 fi
 logs=$("${stack[@]}" logs --no-color --no-log-prefix control)
 for want in '"msg":"github call","method":"GET","path":"/repos/ci/boot","status":200' \
