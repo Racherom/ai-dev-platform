@@ -21,6 +21,8 @@ fail() {
 }
 pass() { echo "ok   $*"; }
 clean() { sudo rm -rf "$root/secrets" "$env_file"; }
+# plain <file>: a terminal transcript without colour codes and carriage returns
+plain() { sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r$//' "$1"; }
 
 [ "${ADP_GITHUB_API_URL:-}" = http://fake-github:8080/ ] ||
 	{ echo "setup-checks: CI only; ADP_GITHUB_API_URL must point at the fake GitHub" >&2; exit 1; }
@@ -81,7 +83,7 @@ values)
 	code=0
 	python3 -I "$here/prompt-check.py" "$dir/answers" "$dir/transcript" || code=$?
 	if [ "$code" = 0 ]; then pass "setup on a terminal finished"; else fail "setup on a terminal: exit $code"; fi
-	prompts=$(grep -aoE '(Repo SSH URL|GitHub login of the platform account|API token of the platform account|Path to the SSH private key)[^:]*:' "$dir/transcript" | sed 's/ (.*//' | paste -sd '|')
+	prompts=$(plain "$dir/transcript" | grep -aoE '(Repo SSH URL|GitHub login of the platform account|API token of the platform account|Path to the SSH private key)[^:]*:' | sed -E 's/ \(.*//; s/:$//' | paste -sd '|')
 	if [ "$prompts" = "Repo SSH URL|GitHub login of the platform account|API token of the platform account|Path to the SSH private key" ]; then
 		pass "setup asked exactly four things: $prompts"
 	else
@@ -111,7 +113,7 @@ values)
 	else
 		pass "the rerun asked nothing"
 	fi
-	if [ "$(grep -ac '^kept ' "$dir/transcript.rerun")" = 3 ]; then
+	if [ "$(plain "$dir/transcript.rerun" | grep -ac '^kept ')" = 3 ]; then
 		pass "the rerun printed kept for every secret file"
 	else
 		fail "the rerun did not keep every secret file: $(cat "$dir/transcript.rerun")"

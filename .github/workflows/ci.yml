@@ -114,6 +114,8 @@ jobs:
       - name: Show the stack
         if: failure()
         run: |
+          # the setup checks fail before .env exists, and compose reads it
+          [ -f deploy/compose/.env ] || { echo "no deploy/compose/.env yet; no stack to show"; exit 0; }
           compose=(docker compose -f deploy/compose/compose.yaml -f "$ADP_COMPOSE_OVERRIDE")
           "${compose[@]}" ps -a
           "${compose[@]}" logs --no-color
