@@ -90,6 +90,11 @@ jobs:
         run: task up
       - name: Three healthy services, no published port, repo cloned (AC-1, AC-3, AC-4)
         run: deploy/compose/boot-check/check.sh
+      - name: No secret leaks, secret file modes, setup rerun keeps values (AC-5)
+        run: task check-secrets
+      # last: it moves the repo URL to the fake git host and swaps in an unknown SSH key
+      - name: SSH ls-remote and clone, then an unknown SSH key stops control (AC-3, AC-4)
+        run: deploy/compose/boot-check/ssh-check.sh
       - name: Show the stack
         if: failure()
         run: |

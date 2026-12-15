@@ -19,13 +19,13 @@ _Steps derived from spec 0003 acceptance criteria and its Value sourcing table. 
 - [x] Value sourcing, owner and name: set `ADP_REPO_URL` to `ssh://git@github.com/<owner>/<name>.git` in `.env`, `task up` → the `GET /repos/<owner>/<name>` line names the same repo → AC-3
 - [x] Put another account's token in `secrets/control/github_token`, restart `control` → it logs `start check failed; control stops` with `"check":"token login"` and restarts in a loop; `/readyz` never turns 200 → AC-3
 - [x] Use a token without push access to the repo → `"check":"repo push permission"`, exit 1 → AC-3
-- [ ] Use an SSH key GitHub does not know → `"check":"ssh ls-remote"` with a bad value, exit 1 → AC-3
+- [ ] Use an SSH key GitHub does not know → `"check":"ssh ls-remote"` with a bad value, exit 1 → AC-3 (CI: Boot job, `boot-check/ssh-check.sh`, against a fake git host)
 - [x] Value sourcing, rate limit: point `ADP_GITHUB_API_URL` at a fake that answers `/user` with `403` and `x-ratelimit-remaining: 0`, `x-ratelimit-reset: <now+60>` → `control` stays up, logs `retrying` with `wait` near 60s, then turns ready when the fake answers 200 → AC-3
 - [x] Value sourcing, outage: the same fake answering `503` three times → `retrying` waits of 1s, 2s, 4s, then ready → AC-3
 - [x] `docker compose down -v` (secrets and `.env` kept), then `task up` → healthy again, a fresh clone in the log → AC-4
 - [x] Changed origin: with the stack down, swap the repo URL in `.env` to another repo you own, `task up` → `workspace origin differs from ADP_REPO_URL; cloning again` and a clone of the new repo → AC-4
 - [x] Live run: start a container labelled `adp.managed=true` and `adp.run=test` (any image), restart `control` → `runner lists a run; the workspace is left as it is`, no `workspace emptied` line; remove the container afterwards → AC-4, R-5
-- [ ] `task check-secrets` → every line `ok`, exit 0 (no value in compose config, image history, container env or logs; modes and uids; rerun keeps values) → AC-5
+- [ ] `task check-secrets` → every line `ok`, exit 0 (no value in compose config, image history, container env or logs; modes and uids; rerun keeps values) → AC-5 (CI: Boot job)
 - [x] `docker inspect adp-runner-1 --format '{{json .Mounts}}'` and the runner secrets → only `run-logs` and `clients/control`; no API token or SSH key in `runner` → AC-5
 - [x] `task check-bindings` → `404` with control's token, `401` without or with a wrong token, `200` on `/healthz` → AC-6
 - [x] `grep -A3 '^uses:' catalog/modules/*/module.yaml` → only `control` has `uses:` (runner); `runner` has none → AC-6

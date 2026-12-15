@@ -16,10 +16,23 @@ services:
       - ./boot-check/github:/www:ro
     networks: [egress]
 
+  # the SSH side of the fake GitHub (ssh-check.sh): git@fake-git:ci/boot.git serves the same bare
+  # repo, lets in only the key fixtures.sh gave task setup, and shows the host key the fake /meta
+  # names. sshd starts as root to switch to the user git, so it keeps the default capabilities.
+  fake-git:
+    build: ./boot-check/fake-git
+    image: adp/fake-git:boot-check
+    volumes:
+      - ./boot-check/repos:/srv/git:ro
+      - ./boot-check/fake-git-keys:/fixtures:ro
+    networks: [egress]
+
   control:
     # fixtures.sh makes the bare repo at boot-check/repos/ci/boot.git
     volumes:
       - ./boot-check/repos:/srv/git:ro
     depends_on:
       fake-github:
+        condition: service_started
+      fake-git:
         condition: service_started

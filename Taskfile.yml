@@ -121,4 +121,5 @@ tasks:
   check-secrets:
     desc: Look for leaked secrets and check secret file modes, with sudo (AC-5)
     cmds:
-      - sudo deploy/compose/check-secrets.sh
+      # its setup.sh rerun takes the boot check's file:// repo URL only with ADP_GITHUB_API_URL (tests only)
+      - sudo --preserve-env=ADP_GITHUB_API_URL deploy/compose/check-secrets.sh

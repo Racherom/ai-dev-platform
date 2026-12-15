@@ -1,0 +1,12 @@
+# sshd for the boot check's fake git host: key login for `git` only, which gets git-shell
+Port 22
+HostKey /etc/ssh/ssh_host_ed25519_key
+AuthorizedKeysFile /etc/ssh/authorized/%u
+AllowUsers git
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AllowTcpForwarding no
+X11Forwarding no
+PermitTTY no
+LogLevel VERBOSE
