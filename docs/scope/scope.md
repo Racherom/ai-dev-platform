@@ -113,8 +113,8 @@ Run a coding agent CLI headless with the workflow skills on your Claude connecti
 - [ ] Design it (spec): `/architect Claude agent adapter`
 
 ### 7. Run loop · needs a decision
-Deterministic code around every agent run, with no AI heartbeat: code alone notices new work when it polls GitHub (an issue assigned to the platform account, a changed scope, an answered question), finds the unblocked tasks in the scope and spec build plans, and orders them by fixed rules (dependencies, phase, scope order). Only then does it check out the target, inject only the relevant spec and files, run the agent, and stage and commit atomically with a conventional commit message and record the result on GitHub.
-**Done when:** you start the loop from GitHub, it picks the right next task, each run lands exactly one well named commit, a blocked task is skipped while independent ones go ahead, the same state always yields the same next task, an idle repo costs zero agent runs and zero tokens, the same state seen on two polls never starts a second run, and a restarted platform continues from the repo and the issues alone.
+Deterministic code around every agent run, with no AI heartbeat. Spec 0004 (#28) already fixes the work list, the order and the progress rules; this feature adds the run itself: the command each step runs, the run deadline, the dependency rules, checking out the target, injecting only the relevant spec and files, running the agent, and committing a run that ends `done` atomically with a conventional commit message (spec 0003 R-2 to R-6).
+**Done when:** you start the loop from GitHub, it picks the right next task, each run that ends `done` lands exactly one well named commit (other outcomes commit nothing), a blocked task is skipped while independent ones go ahead, the same state always yields the same next task, an idle repo costs zero agent runs and zero tokens, the same state seen on two polls never starts a second run, and a restarted platform continues from the repo and the issues alone.
 - [ ] Design it (spec): `/architect run loop`
 
 ### 8. Board questions on GitHub · needs a decision
@@ -173,7 +173,7 @@ Read remaining quota and rate limits from providers that expose them, and enforc
 ## Slice 4: Scope board on GitHub
 
 ### 16. Scope and spec mirror · needs a decision
-Mirror the repo's scope and specs to GitHub so you follow progress natively: features as issues, milestones as sub issues, dependencies as blocked by links, phase and status on a Projects board. The repo files stay the source of truth.
+Mirror the rest of the scope and specs to GitHub so you follow progress natively. Spec 0004 (#28) already gives each feature the platform takes an issue with step sub issues in its slice's Milestone; this feature adds every other feature, dependencies as blocked by links, and phase and status on a Projects board. The repo files stay the source of truth.
 **Done when:** a scope change in the repo shows on the board within minutes, dependencies show as blocked by links, and the board never silently drifts from the files.
 - [ ] Design it (spec): `/architect scope and spec mirror`
 
