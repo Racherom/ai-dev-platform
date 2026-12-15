@@ -240,3 +240,52 @@ func TestStartStopsOnCancel(t *testing.T) {
 		t.Error("ready after cancel")
 	}
 }
+
+// With no Sleep set, Run waits on a real timer and still stops as soon as ctx ends, so control
+// shuts down during a backoff instead of after it.
+func TestStartRealTimerStopsOnCancel(t *testing.T) {
+	f := goodFakes()
+	f.runsErrs = []error{errOutage} // first wait is the 1 second backoff
+	s := &Start{Runs: f, GitHub: f, Git: f, Login: "adp-bot", Log: slog.New(slog.DiscardHandler)}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	began := time.Now()
+	err := s.Run(ctx)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want context.DeadlineExceeded", err)
+	}
+	if waited := time.Since(began); waited > 500*time.Millisecond {
+		t.Errorf("Run took %v; it waited out the backoff instead of stopping", waited)
+	}
+	if s.Ready() {
+		t.Error("ready after cancel")
+	}
+}
+
+// With no Sleep or Now set, a rate limit is waited out on the real clock and the start then passes.
+func TestStartRealTimerWaitsOutRateLimit(t *testing.T) {
+	f := goodFakes()
+	f.loginErrs = []error{&RateLimitError{Until: time.Now().Add(30 * time.Millisecond), Err: errOutage}}
+	s := &Start{Runs: f, GitHub: f, Git: f, Login: "adp-bot", Log: slog.New(slog.DiscardHandler)}
+
+	if err := s.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Ready() || !slices.Equal(f.ensured, []string{"main"}) {
+		t.Errorf("ready %v, ensured %v; want ready at main", s.Ready(), f.ensured)
+	}
+}
+
+// The problem line names the check first, so the log tells which setting to fix.
+func TestCheckErrorNamesTheCheck(t *testing.T) {
+	err := &CheckError{Check: "token login", Err: ErrBadValue}
+	if got := err.Error(); got != "token login: bad value" {
+		t.Errorf("got %q", got)
+	}
+	rl := &RateLimitError{Err: errOutage}
+	if !errors.Is(rl, errOutage) || rl.Error() != "rate limited: "+errOutage.Error() {
+		t.Errorf("rate limit error %q does not wrap its cause", rl.Error())
+	}
+}

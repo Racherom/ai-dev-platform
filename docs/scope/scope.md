@@ -78,7 +78,7 @@ spec [0003](../specs/0003-stack-without-database/index.md) (supersedes 0001) · 
   - [x] `setup.sh` for the four values and four secret files, plus the check scripts (AC-2, AC-5, AC-6)
   - [x] `control` start sequence: live runs first, GitHub and SSH checks, the outage and rate limit retry, open or clone the workspace (AC-3, AC-4)
 - [ ] Verify it: `/check verify stack without a database`
-- [ ] Test it: `/test stack without a database`
+- [x] Test it: `/test stack without a database`
 
 ### 28. Work like a human on GitHub · in-progress
 The contract for how the agent shows its work, so you can do every step it does by hand: how it picks a task, claims it (assignee), asks and reads answers (comments), names branches, commits, and reports a result. Takes over the GitHub half of spec 0002.

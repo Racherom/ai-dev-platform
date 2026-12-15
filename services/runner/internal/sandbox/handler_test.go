@@ -84,3 +84,43 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 }
+
+// ListRuns returns an error, never an empty list, when the engine fails, so control never mistakes
+// an engine problem for "no run is live" and empties a workspace a run still uses (R-5).
+func TestListRunsEngineFailures(t *testing.T) {
+	cases := map[string]http.HandlerFunc{
+		"engine error status": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "proxy says no", http.StatusForbidden)
+		},
+		"broken json": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `[{"State":`)
+		},
+	}
+	for name, handler := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(handler)
+			t.Cleanup(srv.Close)
+			host, _ := url.Parse(srv.URL)
+			e, err := NewEngine(host, srv.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs, err := e.ListRuns(context.Background())
+			if err == nil {
+				t.Errorf("got runs %v and no error", runs)
+			}
+		})
+	}
+	t.Run("engine unreachable", func(t *testing.T) {
+		srv := httptest.NewServer(http.NotFoundHandler())
+		host, _ := url.Parse(srv.URL)
+		srv.Close()
+		e, err := NewEngine(host, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.ListRuns(context.Background()); err == nil {
+			t.Error("no error from a closed engine")
+		}
+	})
+}

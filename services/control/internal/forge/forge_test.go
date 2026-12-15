@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -182,5 +184,193 @@ func TestETagCache(t *testing.T) {
 	}
 	if full.Load() != 1 || notModified.Load() != 2 {
 		t.Errorf("full reads %d, 304s %d; want 1 and 2", full.Load(), notModified.Load())
+	}
+}
+
+// getBody sends one GET through client and returns the status, a header and the whole body.
+func getBody(t *testing.T, client *http.Client, target, header string) (int, string, []byte) {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, resp.Header.Get(header), body
+}
+
+// R-7: only a GET is made conditional and cached; a write always goes out plain.
+func TestETagCachePassesNonGETThrough(t *testing.T) {
+	var conditional atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" {
+			conditional.Add(1)
+		}
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(srv.Close)
+	client := &http.Client{Transport: NewETagCache(http.DefaultTransport)}
+	for range 2 {
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/x", nil)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	if conditional.Load() != 0 {
+		t.Errorf("a POST was sent with If-None-Match %d times", conditional.Load())
+	}
+}
+
+// R-7: a 304 answers with the stored body but the fresh rate limit headers, so the caller never
+// acts on a stale quota.
+func TestETagCacheKeepsFreshHeadersOn304(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("ETag", `"v1"`)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Ratelimit-Remaining", "4999")
+			_, _ = io.WriteString(w, `{"a":1}`)
+			return
+		}
+		w.Header().Set("X-Ratelimit-Remaining", "4998")
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	t.Cleanup(srv.Close)
+	client := &http.Client{Transport: NewETagCache(http.DefaultTransport)}
+	getBody(t, client, srv.URL+"/meta", "")
+
+	status, remaining, body := getBody(t, client, srv.URL+"/meta", "X-Ratelimit-Remaining")
+
+	if status != http.StatusOK || string(body) != `{"a":1}` {
+		t.Errorf("got %d %q, want the stored 200", status, body)
+	}
+	if remaining != "4998" {
+		t.Errorf("X-Ratelimit-Remaining %q, want the fresh 4998", remaining)
+	}
+}
+
+// R-7: the cache keys by full URL, so a different query never gets another URL's body.
+func TestETagCacheKeysByURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" {
+			t.Errorf("%s: conditional on a URL never read", r.URL)
+		}
+		w.Header().Set("ETag", `"`+r.URL.RawQuery+`"`)
+		_, _ = io.WriteString(w, r.URL.RawQuery)
+	}))
+	t.Cleanup(srv.Close)
+	client := &http.Client{Transport: NewETagCache(http.DefaultTransport)}
+	_, _, one := getBody(t, client, srv.URL+"/issues?page=1", "")
+	_, _, two := getBody(t, client, srv.URL+"/issues?page=2", "")
+	if string(one) != "page=1" || string(two) != "page=2" {
+		t.Errorf("got %q and %q", one, two)
+	}
+}
+
+// An answer above maxCachedBody still reaches the caller whole, but is not kept, so the next read
+// is a full read again.
+func TestETagCacheSkipsOversizedBody(t *testing.T) {
+	big := make([]byte, maxCachedBody+10)
+	for i := range big {
+		big[i] = 'x'
+	}
+	var conditional atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" {
+			conditional.Add(1)
+		}
+		w.Header().Set("ETag", `"big"`)
+		_, _ = w.Write(big)
+	}))
+	t.Cleanup(srv.Close)
+	client := &http.Client{Transport: NewETagCache(http.DefaultTransport)}
+
+	_, _, body := getBody(t, client, srv.URL+"/big", "")
+	getBody(t, client, srv.URL+"/big", "")
+
+	if len(body) != len(big) {
+		t.Errorf("read %d bytes, want %d", len(body), len(big))
+	}
+	if conditional.Load() != 0 {
+		t.Error("an oversized answer was cached")
+	}
+}
+
+// AC-3: Repo and SSHHostKeys sort failures like Login does: a 404 is a bad value, a 503 is retried.
+func TestGitHubRepoAndMetaClassify(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusServiceUnavailable} {
+		g, _ := fakeGitHub(t, status, nil)
+		wantBad := status == http.StatusNotFound
+		_, repoErr := g.Repo(context.Background())
+		_, metaErr := g.SSHHostKeys(context.Background())
+		for call, err := range map[string]error{"repo": repoErr, "meta": metaErr} {
+			if err == nil || errors.Is(err, runloop.ErrBadValue) != wantBad {
+				t.Errorf("%s on %d: got %v, want bad value %v", call, status, err, wantBad)
+			}
+		}
+	}
+}
+
+// AC-3: an answer that lacks what the start needs is an error, never a silent empty value.
+func TestGitHubRejectsIncompleteAnswers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/widgets":
+			_, _ = io.WriteString(w, `{"permissions":{"push":true}}`)
+		case "/meta":
+			_, _ = io.WriteString(w, `{"ssh_keys":[]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	base, _ := url.Parse(srv.URL)
+	g, err := NewGitHub(base, token, Repo{Owner: "acme", Name: "widgets"}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Repo(context.Background()); err == nil {
+		t.Error("repo without default_branch: no error")
+	}
+	if keys, err := g.SSHHostKeys(context.Background()); err == nil {
+		t.Errorf("meta without ssh_keys: got %v, no error", keys)
+	}
+}
+
+// AC-5 and the log rule: every call logs method, path and status, and never the token, also when
+// the call fails.
+func TestGitHubLogsCallsWithoutToken(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logs, nil))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"login":"adp-bot"}`)
+	}))
+	base, _ := url.Parse(srv.URL)
+	g, err := NewGitHub(base, token, Repo{Owner: "acme", Name: "widgets"}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Login(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv.Close()
+	if _, err := g.Login(context.Background()); err == nil {
+		t.Fatal("a closed server answered")
+	}
+
+	out := logs.String()
+	for _, want := range []string{`"msg":"github call"`, `"method":"GET"`, `"path":"/user"`, `"status":200`, `"msg":"github call failed"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %s:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, token) || strings.Contains(out, "Bearer") {
+		t.Errorf("log holds the token:\n%s", out)
 	}
 }
