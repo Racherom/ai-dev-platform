@@ -1,7 +1,7 @@
 # 0004. Work like a human on GitHub
 
 **Date**: 2026-11-28 (cross check fixes applied the same day)
-**Status**: Proposed
+**Status**: In Progress
 
 ## Summary
 

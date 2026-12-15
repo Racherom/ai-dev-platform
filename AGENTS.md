@@ -21,7 +21,8 @@ A self hosted control plane that runs the Agent Skills workflow headless against
 task setup        # once per host, with sudo: checks runsc, writes deploy/compose/.env and secrets/
 task generate     # sdkgen config getters from catalog/modules/*/module.yaml (output committed)
 task build        # build the control and runner images
-task test         # go test -race on libs and all three services
+task test         # go test -race on libs and both services
+task vulncheck    # govulncheck on the code each service calls
 task up / down    # start the stack and wait for healthy / stop it (volumes and secrets stay)
 task check-proxy  # probe the socket proxy allowlist; task check-secrets checks secret file modes;
                   # task check-bindings probes each binding token from a throwaway client
