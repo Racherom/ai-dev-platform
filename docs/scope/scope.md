@@ -24,7 +24,7 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 | 1 | Stack & architecture | Foundation | done |
 | 2 | Coding standards & tooling | Foundation | done |
 | 23 | Hardening | Foundation | done |
-| 27 | Stack without a database | Foundation | in-progress |
+| 27 | Stack without a database | Foundation | done |
 | 28 | Work like a human on GitHub | Foundation | in-progress |
 | 4 | GitHub connection & repo onboarding | Release 1 | planned |
 | 5 | Run sandbox | Release 1 | planned |
@@ -75,7 +75,7 @@ Small fixes the scaffold left behind: align pgx in `runner` with `control` (`v5.
 spec [0001](../specs/0001-stack-architecture/index.md) (Follow-up) · code in `libs/dbmigrate/check.go`, `services/*/cmd/*/main.go`
 - [x] Build it: `/develop hardening`
 
-### 27. Stack without a database · in-progress
+### 27. Stack without a database · done
 Rework the scaffold for an MVP with one repo and no database: decide which services stay, and what leaves the stack for now (Postgres, the job queue, migrations, `provision`). Revises spec 0001.
 **Done when:** `task up` boots the stack with no database container, the only settings it needs are the repo URL, an SSH key, an API token and the platform account's login (plus the Claude credential from #6), and a fresh host with those values picks up where the last one stopped.
 spec [0003](../specs/0003-stack-without-database/index.md) (supersedes 0001) · code in `services/control/`, `services/runner/`, `deploy/compose/`, `catalog/modules/`

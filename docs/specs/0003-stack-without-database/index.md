@@ -1,7 +1,7 @@
 # 0003. Stack without a database
 
 **Date**: 2026-11-28 · **Updated**: 2026-11-28 (spec 0004 refines R-2's branch rule and R-3: only a run that ends `done` commits); 2026-12-06 (toolchain `go1.27.4` for GO-2026-6859; AC-8 checks our `go.mod` files and `go list -deps`, since the sdk itself requires pgx); 2026-12-15 (toolchain `go1.27.5` for GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052)
-**Status**: In Progress
+**Status**: Accepted
 **Supersedes**: [0001](../0001-stack-architecture/index.md)
 
 ## Summary
