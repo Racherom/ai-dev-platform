@@ -59,6 +59,8 @@ Chosen here, installed by `/develop tooling` (copy ModularPlatform's setup where
 - integration: on
 - branch prefix: feat/
 - commit: end-of-build
+- push: always, without asking. An agent commits and pushes its own work on its `feat/` branch as it goes; this line is the standing approval.
+- pr: once a feature or milestone is ready, the agent opens a PR into `dev` without asking (conventional commit title, body from the repo's PR template if one exists). It never merges.
 - branches (as ModularPlatform spec 0032): `main` holds released code, `dev` the next release. Branch `feat/<name>` from `dev`, PR into `dev` with a conventional commit title, squash merge. Release: PR `dev` into `main`, merge commit, never squash. Hotfix: `hotfix/<name>` from `main`.
 
 ## Agent skills
