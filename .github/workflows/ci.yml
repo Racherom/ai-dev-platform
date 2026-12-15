@@ -1,9 +1,11 @@
 name: CI
 
+# Work branches run on push, so the checks this machine cannot run report back without a PR.
 on:
   pull_request:
   push:
-    branches: [main, dev]
+    branches: [main, dev, "feat/**", "hotfix/**"]
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -43,6 +43,7 @@ Stored in `docs/specs/`, one folder per spec: `docs/specs/NNNN-title/index.md` (
 - **Docs**: every exported Go identifier has a doc comment; Go idioms, no stutter.
 - **Tests**: unit plus integration. Table tests beside the code, `httptest` for handlers, always `-race`; domain and use cases tested without infrastructure mocks, adapters tested against the real thing or a faithful stand in: GitHub through an `httptest` fake, go-git against a local bare repo, the Docker engine behind a build tag.
 - **Sandbox safety**: `runner` builds every container create body in code (never `Privileged`, never host binds, always `runtime: runsc`) and never takes those fields from task or agent input.
+- **Checks this machine cannot run**: run every check you can locally. Anything this machine cannot test goes into a CI job that runs on a push to the work branch, no PR needed. After you push, do not wait for the run: end your turn with a prompt the user can paste once it finishes, for example: ``CI on `<branch>` at `<sha>` is done. Read its result with `gh run list --branch <branch> --commit <sha>` and `gh run view <id> --log-failed`, fix what failed, and push again.``
 - **Commits**: conventional commits (`feat:`, `fix:`, `chore:`) for commits and PR titles.
 
 ## Tooling
@@ -51,7 +52,7 @@ Chosen here, installed by `/develop tooling` (copy ModularPlatform's setup where
 
 - **Lint and format**: golangci-lint v2 with ModularPlatform's `.golangci.yml` linter set, gofumpt and goimports; run through `task lint` and `task fmt`, the binary pinned via `go run`.
 - **Pre commit**: lefthook formats staged Go files and runs golangci-lint; tests stay in CI. Installed with `task hooks`.
-- **CI**: GitHub Actions on PRs and pushes to `main` and `dev`: generate diff check, `task lint`, `task test`, `task vulncheck`, `task build`; actions pinned by SHA. Plus a `Branch rules` check for the PR title and branches.
+- **CI**: GitHub Actions on PRs, on pushes to `main`, `dev`, `feat/**` and `hotfix/**`, and by hand (`workflow_dispatch`): generate diff check, `task lint`, `task test`, `task vulncheck`, `task build`; actions pinned by SHA. Plus a `Branch rules` check for the PR title and branches.
 - **Agent skills**: git tracks only `skills-lock.json`; `.claude/skills/` is ignored and restored by `task skills`.
 
 ## Git
