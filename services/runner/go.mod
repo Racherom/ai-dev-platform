@@ -2,7 +2,7 @@ module github.com/racherom/ai-dev-platform/services/runner
 
 go 1.26.8
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/racherom/modular-platform/sdk v0.0.0-20261120145312-1eea5a896d43

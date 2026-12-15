@@ -2,7 +2,7 @@ module github.com/racherom/ai-dev-platform/services/control
 
 go 1.26.8
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/go-git/go-billy/v5 v5.9.2

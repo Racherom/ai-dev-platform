@@ -1,6 +1,6 @@
 # 0003. Stack without a database
 
-**Date**: 2026-11-28 · **Updated**: 2026-11-28 (spec 0004 refines R-2's branch rule and R-3: only a run that ends `done` commits); 2026-12-06 (toolchain `go1.27.4` for GO-2026-6859; AC-8 checks our `go.mod` files and `go list -deps`, since the sdk itself requires pgx)
+**Date**: 2026-11-28 · **Updated**: 2026-11-28 (spec 0004 refines R-2's branch rule and R-3: only a run that ends `done` commits); 2026-12-06 (toolchain `go1.27.4` for GO-2026-6859; AC-8 checks our `go.mod` files and `go list -deps`, since the sdk itself requires pgx); 2026-12-15 (toolchain `go1.27.5` for GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052)
 **Status**: In Progress
 **Supersedes**: [0001](../0001-stack-architecture/index.md)
 
@@ -27,7 +27,7 @@ Reasoning and options: see [rationale.md](rationale.md).
 - **AC-5**: The API token and the SSH key exist only in the `control` container. `runner` holds only its clients token (and the Claude credential once #6 adds it). `task check-secrets` finds no secret value in `docker compose config`, in `docker history` of either image, in the `docker inspect` environment of any container, or in `docker compose logs`. Each secret file has mode `0400` and the reader's uid.
 - **AC-6**: The catalog declares only `control` uses `runner`, and `runner` uses nothing. `task check-bindings` calls `GET /v1/binding-check` on `runner` with `control`'s token and gets 404 (token accepted, no route). No token or a wrong token gets 401, and `/healthz` answers 200 without a token (the sdk checks, unchanged from spec 0001).
 - **AC-7**: When `GET /info` does not list `runsc`, `runner` logs `runsc runtime not registered; run setup.sh` and exits 1. `task check-proxy` shows `POST /v1.47/containers/x/exec` failing with 403 and `GET /_ping` succeeding (unchanged from spec 0001).
-- **AC-8**: The database code is gone. `go.work` lists only `libs`, `services/control` and `services/runner`. No `go.mod` of ours (`libs`, `services/control`, `services/runner`) names pgx, goose or River, and `go list -deps ./...` in each module lists no package from them, so none is linked into a binary. The module graph may still show pgx, because the ModularPlatform sdk requires it for its `postgresql` binding; that is expected and not a failure. Every `go.mod` and `go.work` names toolchain `go1.27.4`. No `migrations/`, `cmd/migrate`, `libs/dbmigrate`, `provision.sh` or `Caddyfile` remains, and `services/scheduler` and `services/forge` are gone. `task build` builds `adp/control:dev` and `adp/runner:dev`, `task generate` leaves no diff, `task lint` is clean, `task test` passes with `-race`, and `govulncheck` reports nothing for either module.
+- **AC-8**: The database code is gone. `go.work` lists only `libs`, `services/control` and `services/runner`. No `go.mod` of ours (`libs`, `services/control`, `services/runner`) names pgx, goose or River, and `go list -deps ./...` in each module lists no package from them, so none is linked into a binary. The module graph may still show pgx, because the ModularPlatform sdk requires it for its `postgresql` binding; that is expected and not a failure. Every `go.mod` and `go.work` names toolchain `go1.27.5`. No `migrations/`, `cmd/migrate`, `libs/dbmigrate`, `provision.sh` or `Caddyfile` remains, and `services/scheduler` and `services/forge` are gone. `task build` builds `adp/control:dev` and `adp/runner:dev`, `task generate` leaves no diff, `task lint` is clean, `task test` passes with `-race`, and `govulncheck` reports nothing for either module.
 
 **Rules for later features** (normative: #4, #5, #6, #7 and #28 build these, and their specs cite them by ID; #27 builds none of them beyond the start sequence in AC-3 and AC-4):
 - **R-1, the server is the person**: every git and GitHub action is done by `control` in code, as the platform account. The sandbox never gets the SSH key or the API token. The agent edits files and returns a structured outcome, nothing else.
@@ -52,7 +52,7 @@ Rebuild the stack as `control`, `runner` and `socket-proxy`. Merge `forge` and `
 | Layer | Choice | Reason |
 |---|---|---|
 | Architecture pattern | Two services, each a ModularPlatform module: `control` (GitHub identity, the loop, git) and `runner` (engine access, sandboxes). Inside each, bounded contexts are packages | Each remaining credential lives in exactly one process. `scheduler` had no credential and no state left to guard once run state moved to GitHub |
-| Language | Go, language `go 1.26.8`, toolchain `go1.27.4` | Language unchanged from spec 0001; the toolchain moves from `go1.27.3` to `go1.27.4` because 1.27.3 carries GO-2026-6859, which would fail AC-8's `govulncheck` |
+| Language | Go, language `go 1.26.8`, toolchain `go1.27.5` | Language unchanged from spec 0001; the toolchain moves from `go1.27.3` to `go1.27.4` because 1.27.3 carries GO-2026-6859, then to `go1.27.5` because 1.27.4 carries GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052; each would fail AC-8's `govulncheck` |
 | Framework | Standard library `net/http` ServeMux on `sdk.Run` (same pin as spec 0001) | Config, secret files, health, readiness (`Module.AddReady`), shutdown, the binding client and the binding token check come from the sdk |
 | Persistence | None. Lasting state lives in the repo (branches, commits, specs, scope) and its GitHub issues (#28). Local volumes (`adp-workspace`, `adp-gitdir`, `run-logs`) are caches that a fresh host does without | #27's done when: a fresh host with four settings carries on. Specs 0001 and 0002 stay the design to start from when a later slice brings a database back |
 | Event intake | Polling the GitHub REST API with ETag conditional requests (R-7). No webhooks | No public address, no DNS, no webhook secret, and a restart misses nothing because each poll reads the current state |
@@ -196,7 +196,7 @@ Approach: Skateboard. One thin whole first: the smaller stack boots, checks its 
 7. `control` start sequence: ask `runner` for live runs; parse `ADP_REPO_URL`; add go-github with the token transport, the rate limit rule and the ETag `RoundTripper`; run the login and repo checks; read `GET /meta` and build the host key callback; add go-git and run the SSH `ls-remote`; bad value stops, outage and rate limit retry behind `AddReady`, satisfies **AC-3**.
 8. `control` workspace: open or clone `ADP_REPO_URL` (full clone, 10 minute timeout) with storage in `.git` and a `BoundOS` worktree; empty and clone again when it cannot open or `origin` differs, only while no run is live, satisfies **AC-4**.
 9. `runner`: drop Postgres, add the `workspace-volume` and `gitdir-volume` config; keep the `runsc` and log checks, satisfies **AC-7**, **AC-8**.
-10. Tests and CI: bump the toolchain to `go1.27.4` in `go.work`, every `go.mod`, the CI `go-version` and both Dockerfile build bases (`golang:1.27.4-alpine` pinned by digest), and record it in *Scaffold pins*; table tests for URL parsing, the bad value vs outage vs rate limit decision and the host key callback, against an `httptest` fake GitHub; a go-git test that clones from a local bare repo over a file transport; keep the allowlist test; add `govulncheck` to CI; record the go-github and go-git pins in *Scaffold pins*, satisfies **AC-3**, **AC-4**, **AC-8**.
+10. Tests and CI: bump the toolchain to `go1.27.5` in `go.work`, every `go.mod`, the CI `go-version` and both Dockerfile build bases (`golang:1.27.5-alpine` pinned by digest), and record it in *Scaffold pins*; table tests for URL parsing, the bad value vs outage vs rate limit decision and the host key callback, against an `httptest` fake GitHub; a go-git test that clones from a local bare repo over a file transport; keep the allowlist test; add `govulncheck` to CI; record the go-github and go-git pins in *Scaffold pins*, satisfies **AC-3**, **AC-4**, **AC-8**.
 11. Write `verify.md` in this spec folder with the AC-1 to AC-8 steps and run `/check verify`, satisfies **AC-1** to **AC-8**.
 
 ### Scaffold pins
@@ -205,12 +205,12 @@ Carried over from spec 0001 unless named here. Bump a pin only together with thi
 
 | What | Pin |
 |---|---|
-| Go | language `go 1.26.8`, toolchain `go1.27.4` (was `go1.27.3`; bumped for GO-2026-6859) |
+| Go | language `go 1.26.8`, toolchain `go1.27.5` (was `go1.27.3`; bumped to `go1.27.4` for GO-2026-6859, then to `go1.27.5` for GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052) |
 | ModularPlatform sdk | `v0.0.0-20261120145312-1eea5a896d43` (commit `1eea5a8`) |
 | go-github | `github.com/google/go-github/v93` `v93.0.0` |
 | go-git | `github.com/go-git/go-git/v5` `v5.19.4` (go-billy `v5.9.2`; `govulncheck` clean) |
 | x/crypto | `golang.org/x/crypto` `v0.60.0` |
-| Build base | `golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280` (replaces spec 0001's `golang:1.27.3-alpine@sha256:fa3d…`) |
+| Build base | `golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1` (replaces spec 0001's `golang:1.27.3-alpine@sha256:fa3d…`) |
 | Runtime base | as spec 0001 (`distroless/static-debian12:nonroot@sha256:afa5…`) |
 | Socket proxy | `wollomatic/socket-proxy:1.14.0` |
 | Check client | `curlimages/curl:8.23.0` |
