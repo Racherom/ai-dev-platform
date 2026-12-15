@@ -1,5 +1,5 @@
 # Verify: Stack without a database · spec 0003 · updated 2026-12-15
-_Steps derived from spec 0003 acceptance criteria and its Value sourcing table. `/check verify` runs these; `/test` locks the durable ones. The runtime steps need a host with Docker, the compose plugin and gVisor (`runsc`) registered. A step marked `CI: Boot job` runs in the Boot job of `.github/workflows/ci.yml` against the fake GitHub in `deploy/compose/boot-check/`; its log is the evidence. Steps that need a real GitHub account (a real default branch, an `ssh://` URL on github.com) stay manual._
+_Steps derived from spec 0003 acceptance criteria and its Value sourcing table. `/check verify` runs these; `/test` locks the durable ones. The runtime steps need a host with Docker, the compose plugin and gVisor (`runsc`) registered. A step marked `CI: Boot job` runs in the Boot job of `.github/workflows/ci.yml` against the fake GitHub in `deploy/compose/boot-check/`; its log is the evidence._
 
 ## UI / manual
 - [x] On a host without `runsc`, run `task setup` → it stops before asking anything, with the gVisor install hint → AC-1 (CI: Boot job, `setup-checks.sh no-runsc`)
@@ -14,9 +14,9 @@ _Steps derived from spec 0003 acceptance criteria and its Value sourcing table. 
 - [x] CI path: `ADP_SETUP_REPO_URL=… ADP_SETUP_PLATFORM_LOGIN=… ADP_SETUP_GITHUB_TOKEN_FILE=… ADP_SETUP_SSH_KEY_FILE=… task setup` with stdin closed → no prompt, setup done → AC-2 (CI: Boot job, `Set up without a prompt`)
 - [x] `task build && task up` → returns within 10 minutes; `docker compose -f deploy/compose/compose.yaml ps` shows `control`, `runner` and `socket-proxy`, each healthy → AC-1 (CI: Boot job, `task up`, `check.sh`)
 - [x] `docker compose -f deploy/compose/compose.yaml config` → no `postgres`, `provision`, `*-migrate` or `caddy` service, no `pgdata` or Caddy volume, no `ports:` anywhere → AC-1 (CI: Boot job, `check.sh`)
-- [x] `docker compose logs control` → one `github call` line each for `GET /user`, `GET /repos/<owner>/<name>` and `GET /meta`, then `ls-remote passed`, `workspace cloned` with the default branch and its commit, then `start checks passed` → AC-3, AC-4
-- [x] Value sourcing, default branch: on a repo whose default branch is not `main`, read the `workspace cloned` log line (the image has no shell) → its `branch` is the repo's `default_branch` → AC-4
-- [x] Value sourcing, owner and name: set `ADP_REPO_URL` to `ssh://git@github.com/<owner>/<name>.git` in `.env`, `task up` → the `GET /repos/<owner>/<name>` line names the same repo → AC-3
+- [x] `docker compose logs control` → one `github call` line each for `GET /user`, `GET /repos/<owner>/<name>` and `GET /meta`, then `ls-remote passed`, `workspace cloned` with the default branch and its commit, then `start checks passed` → AC-3, AC-4 (CI: Boot job, `check.sh`)
+- [x] Value sourcing, default branch: on a repo whose default branch is not `main`, read the `workspace cloned` log line (the image has no shell) → its `branch` is the repo's `default_branch` → AC-4 (CI: Boot job, `check.sh`: the fake repo's default branch is `trunk`)
+- [x] Value sourcing, owner and name: set `ADP_REPO_URL` to `ssh://git@github.com/<owner>/<name>.git` in `.env`, `task up` → the `GET /repos/<owner>/<name>` line names the same repo → AC-3 (CI: Boot job, `ssh-check.sh`, with `ssh://git@fake-git/ci/boot.git`)
 - [x] Put another account's token in `secrets/control/github_token`, restart `control` → it logs `start check failed; control stops` with `"check":"token login"` and restarts in a loop; `/readyz` never turns 200 → AC-3 (CI: Boot job, `start-checks.sh`, `unauthorized` and `other-login`)
 - [x] Use a token without push access to the repo → `"check":"repo push permission"`, exit 1 → AC-3 (CI: Boot job, `start-checks.sh`, `no-push`)
 - [ ] Use an SSH key GitHub does not know → `"check":"ssh ls-remote"` with a bad value, exit 1 → AC-3 (CI: Boot job, `boot-check/ssh-check.sh`, against a fake git host)

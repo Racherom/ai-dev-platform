@@ -5,6 +5,8 @@
 #     profile, and the booted stack publishes no host port (AC-1)
 #   - control, runner and socket-proxy each pass their health check (AC-1)
 #   - control passed its start checks and cloned the repo at the default branch the API named (AC-3, AC-4)
+#   - one GitHub call each for GET /user, /repos/ci/boot and /meta, then ls-remote, the clone and
+#     ready, in that order (AC-3, AC-4)
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -45,5 +47,25 @@ if grep -qF '"msg":"start checks passed; control is ready"' <<<"$logs"; then
 else
 	fail "no 'start checks passed' line in control's logs"
 fi
+
+# the start sequence: one GitHub call each for the login, the repo and the host keys, then the SSH
+# check, the clone and ready, in that order (AC-3, AC-4)
+want=('"msg":"github call","method":"GET","path":"/user","status":200'
+	'"msg":"github call","method":"GET","path":"/repos/ci/boot","status":200'
+	'"msg":"github call","method":"GET","path":"/meta","status":200'
+	'"msg":"ls-remote passed"'
+	'"msg":"workspace cloned"'
+	'"msg":"start checks passed; control is ready"')
+last=0
+for w in "${want[@]}"; do
+	lines=$(grep -nF -- "$w" <<<"$logs" | cut -d: -f1)
+	count=$(grep -c . <<<"$lines" || true)
+	if [ "$count" != 1 ]; then
+		fail "control logged $w $count times, want once"
+		continue
+	fi
+	if [ "$lines" -gt "$last" ]; then pass "control logged $w once, in order"; else fail "control logged $w out of order"; fi
+	last=$lines
+done
 
 exit "$failed"

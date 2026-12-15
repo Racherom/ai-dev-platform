@@ -5,6 +5,8 @@
 #   1. ADP_REPO_URL moves to git@fake-git:ci/boot.git: control passes ls-remote over SSH with the
 #      key task setup placed, trusting the host key the fake /meta names, and clones the repo
 #      again because origin changed (AC-4)
+#   1b. the same repo as ssh://git@fake-git/ci/boot.git: control asks GitHub for ci/boot, the
+#      owner and name of that URL form, and passes ls-remote again
 #   2. a key the git host does not know: control logs the failed check "ssh ls-remote" and
 #      exits 1 (AC-3)
 set -euo pipefail
@@ -44,6 +46,21 @@ if grep -qE '"msg":"workspace cloned".*"branch":"trunk"' <<<"$logs"; then
 else
 	fail "no 'workspace cloned' line with branch trunk after the switch to SSH"
 fi
+
+# 1b. the same repo in the ssh:// form: owner and name come from that URL too (Value sourcing)
+ssh_form=ssh://git@fake-git/ci/boot.git
+sed -i "s|^ADP_REPO_URL=.*|ADP_REPO_URL=$ssh_form|" "$env_file"
+if "${stack[@]}" up -d --wait --wait-timeout 300 control; then
+	pass "control is healthy with ADP_REPO_URL=$ssh_form"
+else
+	fail "control did not turn healthy with ADP_REPO_URL=$ssh_form"
+fi
+logs=$("${stack[@]}" logs --no-color --no-log-prefix control)
+for want in '"msg":"github call","method":"GET","path":"/repos/ci/boot","status":200' \
+	'"msg":"ls-remote passed"' \
+	'"msg":"start checks passed; control is ready"'; do
+	if has "$logs" "$want"; then pass "control logged $want"; else fail "control did not log $want"; fi
+done
 
 # 2. a key the git host does not know
 key_dir=$(mktemp -d)
