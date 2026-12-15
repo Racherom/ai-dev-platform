@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs inside the proxy-check container (`task check-proxy`, spec 0001 AC-3). It probes the socket
+# Runs inside the proxy-check container (`task check-proxy`, spec 0003 AC-7). It probes the socket
 # proxy the way runner would and fails on the first call that is not answered as expected.
 set -u
 proxy=http://socket-proxy:2375

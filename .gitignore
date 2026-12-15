@@ -11,3 +11,11 @@
 /.task/
 # agent skills source for task skills
 /.agents/skills/
+
+# the boot check's bare repo (deploy/compose/boot-check/fixtures.sh)
+/deploy/compose/boot-check/repos/
+# the boot check's fake git host keys and the /meta naming them (fixtures.sh)
+/deploy/compose/boot-check/fake-git-keys/
+/deploy/compose/boot-check/github/meta
+# the fake GitHub's scenario (fixtures.sh, start-checks.sh)
+/deploy/compose/boot-check/scenario/

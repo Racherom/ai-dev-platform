@@ -1,0 +1,40 @@
+# The boot check only (spec 0003, Critical test scenarios, Boot). CI adds this file to the stack
+# by setting ADP_COMPOSE_OVERRIDE for `task up`. It gives control a fake GitHub on `egress` and a
+# file:// bare repo, so the stack boots with no real account. Never use it on a real host.
+#
+# Compose reads every relative path from deploy/compose, the folder of the first file.
+services:
+  # answers GET /user, /repos/ci/boot and /meta from static files (boot-check/github); the
+  # scenario file in boot-check/scenario makes it answer 401, 404, 503 or a rate limit instead
+  # (start-checks.sh, see fake-github/main.go)
+  fake-github:
+    build: ./boot-check/fake-github
+    image: adp/fake-github:boot-check
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./boot-check/github:/www:ro
+      - ./boot-check/scenario:/scenario:ro
+    networks: [egress]
+
+  # the SSH side of the fake GitHub (ssh-check.sh): git@fake-git:ci/boot.git serves the same bare
+  # repo, lets in only the key fixtures.sh gave task setup, and shows the host key the fake /meta
+  # names. sshd starts as root to switch to the user git, so it keeps the default capabilities.
+  fake-git:
+    build: ./boot-check/fake-git
+    image: adp/fake-git:boot-check
+    volumes:
+      - ./boot-check/repos:/srv/git:ro
+      - ./boot-check/fake-git-keys:/fixtures:ro
+    networks: [egress]
+
+  control:
+    # fixtures.sh makes the bare repo at boot-check/repos/ci/boot.git
+    volumes:
+      - ./boot-check/repos:/srv/git:ro
+    depends_on:
+      fake-github:
+        condition: service_started
+      fake-git:
+        condition: service_started

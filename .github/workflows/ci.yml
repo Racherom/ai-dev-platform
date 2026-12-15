@@ -1,9 +1,11 @@
 name: CI
 
+# Work branches run on push, so the checks this machine cannot run report back without a PR.
 on:
   pull_request:
   push:
-    branches: [main, dev]
+    branches: [main, dev, "feat/**", "hotfix/**"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.5"
           cache-dependency-path: "**/go.sum"
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
@@ -31,10 +33,89 @@ jobs:
           task generate
           git diff --exit-code || { echo "::error::run task generate and commit the result"; exit 1; }
       - run: task lint
-      # includes the integration tests, which start Postgres in Docker (preinstalled on the runner)
       - run: task test
+      # a pinned dependency with a known vulnerability in reachable code fails the build (spec 0003, CI)
+      - run: task vulncheck
       # compose wants the values task setup writes on a host; the image build uses none of them
       - run: task build
         env:
-          ADP_PUBLIC_HOST: ci.localhost
+          ADP_REPO_URL: git@github.com:ci/ci.git
+          ADP_PLATFORM_LOGIN: ci
           DOCKER_GID: "999"
+
+  # spec 0003, Critical test scenarios, Boot: task setup without a prompt, then task up against a
+  # fake GitHub on egress and a file:// bare repo; three healthy services, no published port
+  boot:
+    name: Boot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # tests only: control and task setup take a file:// repo URL once the API is not GitHub's
+      ADP_GITHUB_API_URL: http://fake-github:8080/
+      ADP_COMPOSE_OVERRIDE: deploy/compose/boot-check/compose.yaml
+      GVISOR_RELEASE: "20261207.4"
+      GVISOR_SHA512: acef18193eb7922ce0b3eb04c8b958779a34eec4f198ad00e16774930c80ce9ddd999fa3e2f34bbe8323c51c9688a98ba063baa835b75e95ec56e7f6302332c9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # the Taskfile reads go env GOVERSION; this job compiles nothing outside the images
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: 3.54.0
+
+      - name: Setup stops on a host without runsc (AC-1)
+        run: deploy/compose/boot-check/setup-checks.sh no-runsc
+      # task setup and runner both stop unless Docker lists runsc
+      - name: Install gVisor and register runsc with Docker
+        run: |
+          archive="$RUNNER_TEMP/gvisor.tar.bz2"
+          curl -fsSL -o "$archive" "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64/gvisor.tar.bz2"
+          echo "$GVISOR_SHA512  $archive" | sha512sum -c -
+          sudo tar -xjf "$archive" -C /usr/local/bin
+          sudo /usr/local/bin/runsc install
+          sudo systemctl restart docker
+          docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'
+      - name: Make the bare repo, token and SSH key
+        run: deploy/compose/boot-check/fixtures.sh "$RUNNER_TEMP/boot"
+      # leaves no .env and no secrets/, so the next step sets up afresh
+      - name: Setup stops on bad values, asks four things on a terminal, keeps all on a rerun (AC-2)
+        run: deploy/compose/boot-check/setup-checks.sh values "$RUNNER_TEMP/boot"
+      - name: Set up without a prompt (AC-2)
+        run: task setup </dev/null
+        env:
+          ADP_SETUP_REPO_URL: file:///srv/git/ci/boot.git
+          ADP_SETUP_PLATFORM_LOGIN: adp-ci
+          ADP_SETUP_GITHUB_TOKEN_FILE: ${{ runner.temp }}/boot/github_token
+          ADP_SETUP_SSH_KEY_FILE: ${{ runner.temp }}/boot/ssh_key
+      - run: task build
+      - name: Start the stack and wait until healthy (AC-1, AC-4)
+        run: task up
+      - name: Three healthy services, no published port, repo cloned (AC-1, AC-3, AC-4)
+        run: deploy/compose/boot-check/check.sh
+      - name: No secret leaks, secret file modes, setup rerun keeps values (AC-5)
+        run: task check-secrets
+      - name: Binding tokens (AC-6)
+        run: task check-bindings
+      - name: Socket proxy allowlist (AC-7)
+        run: task check-proxy
+      - name: Runner mounts, fresh volumes, a live run left alone (AC-4, AC-5)
+        run: deploy/compose/boot-check/stack-checks.sh
+      - name: Bad token, other login, no repo, no push stop control; outage and rate limit retry (AC-3)
+        run: deploy/compose/boot-check/start-checks.sh
+      # it moves the repo URL to the fake git host and swaps in an unknown SSH key
+      - name: SSH ls-remote and clone, then an unknown SSH key stops control (AC-3, AC-4)
+        run: deploy/compose/boot-check/ssh-check.sh
+      # last: it removes runsc from the Docker engine
+      - name: Runner stops on an engine without runsc (AC-7)
+        run: deploy/compose/boot-check/runsc-check.sh
+      - name: Show the stack
+        if: failure()
+        run: |
+          # the setup checks fail before .env exists, and compose reads it
+          [ -f deploy/compose/.env ] || { echo "no deploy/compose/.env yet; no stack to show"; exit 0; }
+          compose=(docker compose -f deploy/compose/compose.yaml -f "$ADP_COMPOSE_OVERRIDE")
+          "${compose[@]}" ps -a
+          "${compose[@]}" logs --no-color

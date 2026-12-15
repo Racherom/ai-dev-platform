@@ -6,6 +6,14 @@ A self hosted control plane, in the spirit of Paperclip, that runs the Agent Ski
 **Workflow:** Beta (after `/develop`: `/check verify`, then `/test`). The project default level of rigor. `/architect` is the recommended first stop for a feature with a real decision, but skippable when you already know the build. Features that hold credentials or run agent code carry `· GA`.
 **Principle: code decides, agents do.** No agent ever starts just to look for work. Plain code finds what work exists, what is unblocked and what goes first, and starts an agent only for a real task. Where judgment is truly needed to place work (user issues), a small cheap agent classifies it once, and plain code takes over again.
 **Principle: work like a human.** The agent uses the same mechanics a person would, so you and the agent can work on the same repo side by side: git over SSH, branches, commits, pull requests, issues, assignees and comments. Everything needed to understand or continue the work lives in the repo or in the issues, never behind an id that only a server knows. For the MVP (one repo, Release 1) there is no database: the repo URL, an SSH key, an API token and the platform account's login (the identity you assign work to) are all it needs. Later slices may bring a database back where their spec shows the need.
+**Goals.** Why this platform exists. Use them to judge every feature:
+1. **Runs on a server.** Agents work on a server, so your own computer stays free.
+2. **Questions never stall the work.** When an agent needs your decision, it asks on GitHub, and the platform keeps working on everything that does not wait on the answer.
+3. **No lock in to one provider.** You choose the model for each kind of task, so you are not tied to one company's pricing. This comes after Release 1 (#12, #13): Release 1 ships as fast as possible, with one model, so the platform can build the rest of itself.
+4. **As few AI calls and tokens as possible.** Plain code does everything code can do. An agent starts only for a real task.
+5. **One source of truth.** The repo and GitHub hold all state. The agent commits, pushes and uses GitHub's own features (issues, assignees, comments, pull requests), so no second copy can drift out of sync.
+
+GitHub's hosted coding agents (the Copilot cloud agent, partner agents on Agent HQ, custom environments) cover goals 1 and 5. They bill every session through one GitHub plan and leave you little control over model or token use, so they miss goals 3 and 4. At most they could become one model source among others later, never the platform itself.
 
 _These are recommendations to keep your build orderly, not requirements. Skip anything that does not fit: if you already know how to build a feature, use `/develop` and skip `/architect`. You decide when a feature is `done`._
 
@@ -16,7 +24,7 @@ _These are recommendations to keep your build orderly, not requirements. Skip an
 | 1 | Stack & architecture | Foundation | done |
 | 2 | Coding standards & tooling | Foundation | done |
 | 23 | Hardening | Foundation | done |
-| 27 | Stack without a database | Foundation | in-progress |
+| 27 | Stack without a database | Foundation | done |
 | 28 | Work like a human on GitHub | Foundation | in-progress |
 | 4 | GitHub connection & repo onboarding | Release 1 | planned |
 | 5 | Run sandbox | Release 1 | planned |
@@ -67,18 +75,18 @@ Small fixes the scaffold left behind: align pgx in `runner` with `control` (`v5.
 spec [0001](../specs/0001-stack-architecture/index.md) (Follow-up) · code in `libs/dbmigrate/check.go`, `services/*/cmd/*/main.go`
 - [x] Build it: `/develop hardening`
 
-### 27. Stack without a database · in-progress
+### 27. Stack without a database · done
 Rework the scaffold for an MVP with one repo and no database: decide which services stay, and what leaves the stack for now (Postgres, the job queue, migrations, `provision`). Revises spec 0001.
 **Done when:** `task up` boots the stack with no database container, the only settings it needs are the repo URL, an SSH key, an API token and the platform account's login (plus the Claude credential from #6), and a fresh host with those values picks up where the last one stopped.
-spec [0003](../specs/0003-stack-without-database/index.md) (supersedes 0001)
+spec [0003](../specs/0003-stack-without-database/index.md) (supersedes 0001) · code in `services/control/`, `services/runner/`, `deploy/compose/`, `catalog/modules/`
 - [x] Design it (spec): `/architect stack without a database`
-- [ ] Build it: `/develop stack without a database`
-  - [ ] Remove the database layer and merge `forge` and `scheduler` into `control`; two catalog entries, `govulncheck` (AC-6, AC-8)
-  - [ ] Compose and images: three services, no ports, the two workspace volumes and `run-logs` owned by 65532, health and start order (AC-1, AC-7)
-  - [ ] `setup.sh` for the four values and four secret files, plus the check scripts (AC-2, AC-5, AC-6)
-  - [ ] `control` start sequence: live runs first, GitHub and SSH checks, the outage and rate limit retry, open or clone the workspace (AC-3, AC-4)
-- [ ] Verify it: `/check verify stack without a database`
-- [ ] Test it: `/test stack without a database`
+- [x] Build it: `/develop stack without a database`
+  - [x] Remove the database layer and merge `forge` and `scheduler` into `control`; two catalog entries, `govulncheck` (AC-6, AC-8)
+  - [x] Compose and images: three services, no ports, the two workspace volumes and `run-logs` owned by 65532, health and start order (AC-1, AC-7)
+  - [x] `setup.sh` for the four values and four secret files, plus the check scripts (AC-2, AC-5, AC-6)
+  - [x] `control` start sequence: live runs first, GitHub and SSH checks, the outage and rate limit retry, open or clone the workspace (AC-3, AC-4)
+- [x] Verify it: `/check verify stack without a database`
+- [x] Test it: `/test stack without a database`
 
 ### 28. Work like a human on GitHub · in-progress
 The contract for how the agent shows its work, so you can do every step it does by hand: how it picks a task, claims it (assignee), asks and reads answers (comments), names branches, commits, and reports a result. Takes over the GitHub half of spec 0002.
@@ -113,8 +121,8 @@ Run a coding agent CLI headless with the workflow skills on your Claude connecti
 - [ ] Design it (spec): `/architect Claude agent adapter`
 
 ### 7. Run loop · needs a decision
-Deterministic code around every agent run, with no AI heartbeat: code alone notices new work when it polls GitHub (an issue assigned to the platform account, a changed scope, an answered question), finds the unblocked tasks in the scope and spec build plans, and orders them by fixed rules (dependencies, phase, scope order). Only then does it check out the target, inject only the relevant spec and files, run the agent, and stage and commit atomically with a conventional commit message and record the result on GitHub.
-**Done when:** you start the loop from GitHub, it picks the right next task, each run lands exactly one well named commit, a blocked task is skipped while independent ones go ahead, the same state always yields the same next task, an idle repo costs zero agent runs and zero tokens, the same state seen on two polls never starts a second run, and a restarted platform continues from the repo and the issues alone.
+Deterministic code around every agent run, with no AI heartbeat. Spec 0004 (#28) already fixes the work list, the order and the progress rules; this feature adds the run itself: the command each step runs, the run deadline, the dependency rules, checking out the target, injecting only the relevant spec and files, running the agent, and committing a run that ends `done` atomically with a conventional commit message (spec 0003 R-2 to R-6).
+**Done when:** you start the loop from GitHub, it picks the right next task, each run that ends `done` lands exactly one well named commit (other outcomes commit nothing), a blocked task is skipped while independent ones go ahead, the same state always yields the same next task, an idle repo costs zero agent runs and zero tokens, the same state seen on two polls never starts a second run, and a restarted platform continues from the repo and the issues alone.
 - [ ] Design it (spec): `/architect run loop`
 
 ### 8. Board questions on GitHub · needs a decision
@@ -173,7 +181,7 @@ Read remaining quota and rate limits from providers that expose them, and enforc
 ## Slice 4: Scope board on GitHub
 
 ### 16. Scope and spec mirror · needs a decision
-Mirror the repo's scope and specs to GitHub so you follow progress natively: features as issues, milestones as sub issues, dependencies as blocked by links, phase and status on a Projects board. The repo files stay the source of truth.
+Mirror the rest of the scope and specs to GitHub so you follow progress natively. Spec 0004 (#28) already gives each feature the platform takes an issue with step sub issues in its slice's Milestone; this feature adds every other feature, dependencies as blocked by links, and phase and status on a Projects board. The repo files stay the source of truth.
 **Done when:** a scope change in the repo shows on the board within minutes, dependencies show as blocked by links, and the board never silently drifts from the files.
 - [ ] Design it (spec): `/architect scope and spec mirror`
 

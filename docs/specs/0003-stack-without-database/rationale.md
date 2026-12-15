@@ -92,6 +92,9 @@ Option 3 keeps the one boundary that still carries weight, GitHub identity versu
 - `meta` labels on the container (branch, base commit, issue), so a restarted `control` can finish a run without asking GitHub first. They are not security fields and are length capped.
 - The commit email is the account's GitHub noreply address, built from `GET /user`, so no setting is needed and no real address appears in history.
 - `adp-workspace` gets a fixed volume name, so `runner` can mount it in a sandbox without knowing the compose project name.
+- AC-8 checks what we own and what we link, not the whole module graph (amended 2026-12-06). The ModularPlatform sdk requires pgx for its `postgresql` binding, so `go mod graph` shows pgx in every module and the first wording could never pass. A grep of our `go.mod` files proves we added nothing, and `go list -deps ./...` proves no pgx, goose or River package reaches a binary. Runner up: patch or fork the sdk to drop pgx, which is ModularPlatform's call, not this repo's.
+- Toolchain `go1.27.4` instead of `go1.27.3` (amended 2026-12-06): 1.27.3 carries GO-2026-6859, and AC-8 requires a clean `govulncheck`. Only the toolchain moves; the language version `go 1.26.8` stays, so no code changes meaning.
+- Toolchain `go1.27.5` instead of `go1.27.4` (amended 2026-12-15): 1.27.4 carries GO-2026-7038 (`encoding/json`), GO-2026-7049, GO-2026-7051 and GO-2026-7052 (`net/http`), all reachable from `control`, so AC-8's `govulncheck` fails. Same move as before: only the toolchain and build base change.
 
 ## What leaves the stack, and what it did
 

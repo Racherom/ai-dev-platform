@@ -1,8 +1,9 @@
-# The AI Dev Platform stack (spec 0001). Run `task setup` once (it writes .env and secrets/),
-# then `task up`. Only caddy publishes host ports; everything else talks on internal networks.
+# The AI Dev Platform stack (spec 0003). Run `task setup` once (it writes .env and secrets/), then
+# `task up`. Three services, no database, no published host port: control polls GitHub and does
+# every git step, runner starts sandboxes, socket-proxy guards the Docker socket.
 #
-# Start order follows the binding graph (forge uses scheduler uses runner), providers first:
-# postgres -> provision -> <service>-migrate -> runner -> scheduler -> forge -> caddy.
+# Start order follows the binding graph (control uses runner), providers first:
+# socket-proxy -> runner -> control.
 name: adp
 
 x-hardened: &hardened
@@ -10,231 +11,96 @@ x-hardened: &hardened
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   tmpfs: [/tmp]
-
-# Every service reaches only its own database, with its own login. No credential in the URL.
-x-db: &db
-  ADP_DB_URL: postgres://postgres:5432
-  ADP_DB_PASSWORD_FILE: /run/secrets/db_password
-  ADP_DB_SSLMODE: disable
-
-# The plain env each <service>-migrate reads (libs/dbmigrate); not a catalog module.
-x-migrate-db: &migrate-db
-  ADP_DB_HOST: postgres
-  ADP_DB_PORT: "5432"
-  ADP_DB_PASSWORD_FILE: /run/secrets/db_password
-
-x-migrate: &migrate
-  <<: *hardened
-  pull_policy: never # each uses the image its service builds
-  entrypoint: ["/app/migrate"]
-  restart: "no"
-  networks: [backend]
-  depends_on:
-    provision:
-      condition: service_completed_successfully
-
-x-healthcheck: &healthcheck
-  interval: 5s
-  timeout: 3s
-  retries: 10
-  start_period: 30s
+  # a bad value exits 1 and loops with one clear line per start (spec 0003, Services and networks)
+  restart: unless-stopped
 
 services:
-  postgres:
-    image: postgres:18.6-alpine3.24
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: adp_owner
-      POSTGRES_DB: postgres # no extra database; provision makes one per service
-      POSTGRES_PASSWORD_FILE: /run/secrets/adp_owner_password
-    secrets:
-      - source: postgres_adp_owner_password
-        target: adp_owner_password
-    volumes:
-      - pgdata:/var/lib/postgresql
-    networks: [backend]
-    healthcheck:
-      # over TCP: the image's first init runs a socket only server, which must not count as ready
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "adp_owner", "-d", "postgres"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-      start_period: 20s
-
-  # One shot: a database and a login per service, then exit (deploy/compose/provision.sh).
-  provision:
-    <<: *hardened
-    image: postgres:18.6-alpine3.24
-    user: "70:70"
-    command: ["sh", "/provision.sh"]
-    restart: "no"
-    environment:
-      ADP_PROVISION_HOST: postgres
-      ADP_PROVISION_PORT: "5432"
-      ADP_PROVISION_OWNER_USER: adp_owner
-      ADP_PROVISION_OWNER_PASSWORD_FILE: /run/secrets/adp_owner_password
-      ADP_PROVISION_SERVICES: forge scheduler runner
-      ADP_PROVISION_PASSWORD_DIR: /run/secrets
-    secrets:
-      - source: provision_adp_owner_password
-        target: adp_owner_password
-      - source: provision_adp_forge_password
-        target: adp_forge_password
-      - source: provision_adp_scheduler_password
-        target: adp_scheduler_password
-      - source: provision_adp_runner_password
-        target: adp_runner_password
-    volumes:
-      - ./provision.sh:/provision.sh:ro
-    networks: [backend]
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  forge-migrate:
-    <<: *migrate
-    image: adp/forge:dev
-    environment:
-      <<: *migrate-db
-      ADP_DB_NAME: forge
-      ADP_DB_USER: adp_forge
-    secrets:
-      - source: forge_db_password
-        target: db_password
-
-  scheduler-migrate:
-    <<: *migrate
-    image: adp/scheduler:dev
-    environment:
-      <<: *migrate-db
-      ADP_DB_NAME: scheduler
-      ADP_DB_USER: adp_scheduler
-    secrets:
-      - source: scheduler_db_password
-        target: db_password
-
-  runner-migrate:
-    <<: *migrate
-    image: adp/runner:dev
-    environment:
-      <<: *migrate-db
-      ADP_DB_NAME: runner
-      ADP_DB_USER: adp_runner
-    secrets:
-      - source: runner_db_password
-        target: db_password
-
   runner:
     <<: *hardened
     build:
       context: ../..
       dockerfile: services/runner/Dockerfile
     image: adp/runner:dev
-    # a refused start (no runsc, proxy not up yet) exits 1; Docker retries with a growing delay
-    restart: on-failure
     environment:
-      <<: *db
       MP_INSTANCE: runner
-      ADP_DB_NAME: runner
-      ADP_DB_USER: adp_runner
       ADP_CLIENTS_DIR: /run/secrets/clients
       ADP_DOCKER_HOST: tcp://socket-proxy:2375
       ADP_SANDBOX_RUNTIME: runsc
       ADP_RUN_LOGS_DIR: /var/lib/adp/run-logs
+      # the fixed volume names below; each sandbox mounts them by name (R-8)
+      ADP_WORKSPACE_VOLUME: adp-workspace
+      ADP_GITDIR_VOLUME: adp-gitdir
     secrets:
-      - source: runner_db_password
-        target: db_password
-      - source: runner_clients_scheduler
-        target: /run/secrets/clients/scheduler
+      - source: runner_clients_control
+        target: /run/secrets/clients/control
     volumes:
       - run-logs:/var/lib/adp/run-logs
     networks: [backend, engine]
     depends_on:
-      runner-migrate:
-        condition: service_completed_successfully
       socket-proxy:
         condition: service_healthy
     healthcheck:
-      <<: *healthcheck
       test: ["CMD", "/app/runner", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
 
-  scheduler:
+  control:
     <<: *hardened
     build:
       context: ../..
-      dockerfile: services/scheduler/Dockerfile
-    image: adp/scheduler:dev
-    restart: unless-stopped
+      dockerfile: services/control/Dockerfile
+    image: adp/control:dev
+    # go-git parses files the agent wrote; a huge or corrupt file must not starve the host
+    mem_limit: 1g
     environment:
-      <<: *db
-      MP_INSTANCE: scheduler
-      ADP_DB_NAME: scheduler
-      ADP_DB_USER: adp_scheduler
-      ADP_CLIENTS_DIR: /run/secrets/clients
+      MP_INSTANCE: control
+      ADP_REPO_URL: ${ADP_REPO_URL:?run task setup first}
+      ADP_PLATFORM_LOGIN: ${ADP_PLATFORM_LOGIN:?run task setup first}
+      # only tests point this at a fake GitHub; it is not in .env
+      ADP_GITHUB_API_URL: ${ADP_GITHUB_API_URL:-https://api.github.com/}
+      ADP_GITHUB_TOKEN_FILE: /run/secrets/github_token
+      ADP_SSH_KEY_FILE: /run/secrets/ssh_key
       ADP_RUNNER_URL: http://runner:8080
       ADP_RUNNER_TOKEN_FILE: /run/secrets/runner_token
+      ADP_WORKSPACE_DIR: /var/lib/adp/workspace
     secrets:
-      - source: scheduler_db_password
-        target: db_password
-      - source: scheduler_runner_token
+      - source: control_github_token
+        target: github_token
+      - source: control_ssh_key
+        target: ssh_key
+      - source: control_runner_token
         target: runner_token
-      - source: scheduler_clients_forge
-        target: /run/secrets/clients/forge
-    networks: [backend]
+    volumes:
+      # the tree and the git folder are separate volumes, so a sandbox can mount .git read only (R-4)
+      - adp-workspace:/var/lib/adp/workspace
+      - adp-gitdir:/var/lib/adp/workspace/.git
+    networks: [egress, backend]
     depends_on:
-      scheduler-migrate:
-        condition: service_completed_successfully
       runner:
         condition: service_healthy
     healthcheck:
-      <<: *healthcheck
-      test: ["CMD", "/app/scheduler", "healthcheck"]
-
-  forge:
-    <<: *hardened
-    build:
-      context: ../..
-      dockerfile: services/forge/Dockerfile
-    image: adp/forge:dev
-    restart: unless-stopped
-    environment:
-      <<: *db
-      MP_INSTANCE: forge
-      ADP_DB_NAME: forge
-      ADP_DB_USER: adp_forge
-      ADP_PUBLIC_ORIGIN: https://${ADP_PUBLIC_HOST:?run task setup first}
-      ADP_PROXY_HOPS: "1"
-      ADP_SCHEDULER_URL: http://scheduler:8080
-      ADP_SCHEDULER_TOKEN_FILE: /run/secrets/scheduler_token
-    secrets:
-      - source: forge_db_password
-        target: db_password
-      - source: forge_scheduler_token
-        target: scheduler_token
-    networks: [edge, backend]
-    depends_on:
-      forge-migrate:
-        condition: service_completed_successfully
-      scheduler:
-        condition: service_healthy
-    healthcheck:
-      <<: *healthcheck
-      test: ["CMD", "/app/forge", "healthcheck"]
+      # ready only after the start checks and the clone passed (AC-3, AC-4)
+      test: ["CMD", "/app/control", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5m
 
   socket-proxy:
     <<: *hardened
     image: wollomatic/socket-proxy:1.14.0
-    restart: unless-stopped
     user: "65534:65534"
     group_add: ["${DOCKER_GID:?run task setup first}"]
     # the :ro flag would protect nothing (the API still accepts writes); the allowlist below does
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [engine]
-    # Allowlist (spec 0001, "Socket proxy allowlist"). Every regex is anchored and accepts an
-    # optional API version prefix. `$$` is compose's escape for `$`. The table test in
-    # services/runner/internal/sandbox reads these exact lines. proxy-check is allowed only so
-    # `task check-proxy` can probe; it exists only while that check runs.
+    # Allowlist (spec 0001, "Socket proxy allowlist"; no /volumes endpoint, spec 0003 R-8). Every
+    # regex is anchored and accepts an optional API version prefix. `$$` is compose's escape for
+    # `$`. The table test in services/runner/internal/sandbox reads these exact lines. proxy-check
+    # is allowed only so `task check-proxy` can probe; it exists only while that check runs.
     command:
       - -listenip=0.0.0.0
       - -proxyport=2375
@@ -251,36 +117,7 @@ services:
       retries: 5
       start_period: 5s
 
-  caddy:
-    image: caddy:2.11.7-alpine
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    cap_add: [NET_BIND_SERVICE]
-    security_opt: ["no-new-privileges:true"]
-    tmpfs: [/tmp]
-    # the only published ports; the host side can move for a local run, never in production
-    ports:
-      - "${ADP_HTTP_PORT:-80}:80"
-      - "${ADP_HTTPS_PORT:-443}:443"
-    environment:
-      ADP_PUBLIC_HOST: ${ADP_PUBLIC_HOST:?run task setup first}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    networks: [edge]
-    depends_on:
-      forge:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-      start_period: 10s
-
-  # `task check-proxy` only (AC-3): a throwaway client on the engine network
+  # `task check-proxy` only (AC-7): a throwaway client on the engine network
   proxy-check:
     image: curlimages/curl:8.23.0
     profiles: [checks]
@@ -292,66 +129,48 @@ services:
       socket-proxy:
         condition: service_healthy
 
-  # `task check-bindings` only (AC-8): a throwaway client on the backend network that holds both
-  # consumer tokens and probes scheduler and runner with each of them
+  # `task check-bindings` only (AC-6): a throwaway client on the backend network that holds
+  # control's token and probes runner with it
   binding-check:
     image: curlimages/curl:8.23.0
     profiles: [checks]
     user: "65532:65532"
     entrypoint: ["/bin/sh", "/check-bindings.sh"]
     secrets:
-      - source: forge_scheduler_token
-        target: scheduler_token
-      - source: scheduler_runner_token
+      - source: control_runner_token
         target: runner_token
     volumes:
       - ./check-bindings.sh:/check-bindings.sh:ro
     networks: [backend]
     depends_on:
-      scheduler:
-        condition: service_healthy
       runner:
         condition: service_healthy
 
 networks:
-  # not internal: caddy's ACME traffic and forge's way out to api.github.com
-  edge: {}
+  # not internal: control's only way out, to api.github.com (443) and github.com (22)
+  egress: {}
   backend:
     internal: true
   engine:
     internal: true
 
 volumes:
-  pgdata: {}
+  # fixed names, so runner can name them in a sandbox create body whatever the project name (R-8)
+  adp-workspace:
+    name: adp-workspace
+  adp-gitdir:
+    name: adp-gitdir
   run-logs: {}
-  caddy-data: {}
-  caddy-config: {}
 
 # One file per secret per reading service, made by setup.sh, mode 0400, owned by the reader's
-# uid. Compose ignores uid and mode outside Swarm, so ownership is set on the host. A value two
-# services share (a password, a binding token) has one file on each side.
+# uid. Compose ignores uid and mode outside Swarm, so ownership is set on the host. The binding
+# token has one file on each side.
 secrets:
-  postgres_adp_owner_password:
-    file: ../../secrets/postgres/adp_owner_password
-  provision_adp_owner_password:
-    file: ../../secrets/provision/adp_owner_password
-  provision_adp_forge_password:
-    file: ../../secrets/provision/adp_forge_password
-  provision_adp_scheduler_password:
-    file: ../../secrets/provision/adp_scheduler_password
-  provision_adp_runner_password:
-    file: ../../secrets/provision/adp_runner_password
-  forge_db_password:
-    file: ../../secrets/forge/db_password
-  scheduler_db_password:
-    file: ../../secrets/scheduler/db_password
-  runner_db_password:
-    file: ../../secrets/runner/db_password
-  forge_scheduler_token:
-    file: ../../secrets/forge/scheduler_token
-  scheduler_clients_forge:
-    file: ../../secrets/scheduler/clients/forge
-  scheduler_runner_token:
-    file: ../../secrets/scheduler/runner_token
-  runner_clients_scheduler:
-    file: ../../secrets/runner/clients/scheduler
+  control_github_token:
+    file: ../../secrets/control/github_token
+  control_ssh_key:
+    file: ../../secrets/control/ssh_key
+  control_runner_token:
+    file: ../../secrets/control/runner_token
+  runner_clients_control:
+    file: ../../secrets/runner/clients/control
