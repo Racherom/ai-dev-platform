@@ -1,0 +1,25 @@
+# The boot check only (spec 0003, Critical test scenarios, Boot). CI adds this file to the stack
+# by setting ADP_COMPOSE_OVERRIDE for `task up`. It gives control a fake GitHub on `egress` and a
+# file:// bare repo, so the stack boots with no real account. Never use it on a real host.
+#
+# Compose reads every relative path from deploy/compose, the folder of the first file.
+services:
+  # answers GET /user, /repos/ci/boot and /meta from static files (boot-check/github)
+  fake-github:
+    image: busybox:1.37.0
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+    volumes:
+      - ./boot-check/github:/www:ro
+    networks: [egress]
+
+  control:
+    # fixtures.sh makes the bare repo at boot-check/repos/ci/boot.git
+    volumes:
+      - ./boot-check/repos:/srv/git:ro
+    depends_on:
+      fake-github:
+        condition: service_started

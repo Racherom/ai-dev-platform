@@ -3,7 +3,9 @@
 version: "3"
 
 vars:
-  COMPOSE: docker compose -f deploy/compose/compose.yaml
+  # ADP_COMPOSE_OVERRIDE (tests only) adds one more compose file, like the CI boot check's
+  # deploy/compose/boot-check/compose.yaml
+  COMPOSE: docker compose -f deploy/compose/compose.yaml{{if .ADP_COMPOSE_OVERRIDE}} -f {{.ADP_COMPOSE_OVERRIDE}}{{end}}
   # every module in go.work
   GO_PACKAGES: ./libs/... ./services/control/... ./services/runner/...
   # the service modules govulncheck scans (spec 0003, CI)

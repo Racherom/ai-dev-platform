@@ -11,3 +11,6 @@
 /.task/
 # agent skills source for task skills
 /.agents/skills/
+
+# the boot check's bare repo (deploy/compose/boot-check/fixtures.sh)
+/deploy/compose/boot-check/repos/
