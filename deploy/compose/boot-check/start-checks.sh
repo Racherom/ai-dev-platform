@@ -49,7 +49,7 @@ retries() {
 	local name=$1
 	scenario "$name"
 	if "${stack[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 300 control; then
-		pass "$name: control turned healthy"
+		pass "$name: control turned healthy" >&2 # stdout carries only the waits
 	else
 		fail "$name: control did not turn healthy"
 	fi
