@@ -4,12 +4,12 @@ A self hosted control plane that runs the Agent Skills workflow headless against
 
 ## Stack
 
-- **Language / Runtime**: Go, language `go 1.26.8`, toolchain `go1.27.3` (pinned in `go.work` and each `go.mod`)
+- **Language / Runtime**: Go, language `go 1.26.8`, toolchain `go1.27.5` (pinned in `go.work` and each `go.mod`)
 - **Framework**: standard library `net/http` ServeMux on ModularPlatform's `sdk.Run` (config, secret files, `/healthz`, `/readyz`, shutdown); no web framework
-- **Key dependencies**: `jackc/pgx/v5` + sqlc, `pressly/goose/v3` (migrations), `riverqueue/river` (Postgres job queue), `wollomatic/socket-proxy` + gVisor `runsc` (sandboxes), Caddy (single ingress); `google/go-github` arrives with #4
-- **Package manager**: Go modules in a `go.work` workspace (`libs`, `services/forge`, `services/scheduler`, `services/runner`); Task for entry points; Docker Compose plus `runsc` on the host
-- **Services**: `forge` (only holder of GitHub credentials), `scheduler` (run state, picks the next run), `runner` (the only one that starts containers); each has its own database and a one shot `<service>-migrate` step in its own image, made by `provision`; calls go one way: forge uses scheduler uses runner; Postgres 18 is the only stateful service
-- Source of truth: [docs/specs/0001-stack-architecture](docs/specs/0001-stack-architecture/index.md); bump a pin only together with its *Scaffold pins* table
+- **Key dependencies**: `google/go-github` (REST, polled with ETag requests, no webhooks) and `go-git/go-git/v5` with `golang.org/x/crypto/ssh` (git over SSH), both in `control` only; `wollomatic/socket-proxy` + gVisor `runsc` (sandboxes). No database, job queue, migrations or ingress: Postgres, River, pgx, goose and Caddy left with spec 0003
+- **Package manager**: Go modules in a `go.work` workspace (`libs`, `services/control`, `services/runner`); Task for entry points; Docker Compose plus `runsc` on the host
+- **Services**: `control` (the only holder of the API token and SSH key, the only one that talks to GitHub; polls for work, keeps one checkout of the repo in the `adp-workspace` and `adp-gitdir` volumes, does every git step) and `runner` (the only one that starts containers, through the socket proxy; writes `run-logs`); calls go one way: control uses runner over REST with the sdk binding token. No service publishes a host port and none holds state: lasting state lives in the repo and its GitHub issues, the volumes are caches a fresh host does without
+- Source of truth: [docs/specs/0003-stack-without-database](docs/specs/0003-stack-without-database/index.md) (supersedes 0001; 0001 and 0002 stay the starting point when a later slice brings a database back); bump a pin only together with its *Scaffold pins* table
 
 ## Build approach
 
@@ -34,14 +34,14 @@ Stored in `docs/specs/`, one folder per spec: `docs/specs/NNNN-title/index.md` (
 
 ## Rules
 
-- **Clean Architecture, one package per bounded context**: each context lives in `services/<svc>/internal/<context>` (forge, runloop, board, sandbox, agent, logstore). Dependencies point inward: domain types and use cases never import pgx, River, `net/http`, go-github or Docker types. Adapters implement interfaces the context defines (define interfaces where they are consumed) and sit at the edge; `cmd/` wires everything together.
-- **Thin use cases, rich entities**: use cases orchestrate; entities and value objects validate themselves when built. Handlers and River workers only parse input, call a use case and map the result. Plain structs cross boundaries, never pgx rows or go-github types.
-- **Layout follows the scaffold**: `cmd/<binary>`, `internal/<context>`, `internal/config` (sdkgen output, never hand edited), `migrations/` (goose SQL, embedded, owned by that service).
+- **Clean Architecture, one package per bounded context**: each context lives in `services/<svc>/internal/<context>` (`control`: forge, workspace, runloop, board; `runner`: sandbox, agent, logstore). Dependencies point inward: domain types and use cases never import `net/http`, go-github, go-git or Docker types. Adapters implement interfaces the context defines (define interfaces where they are consumed) and sit at the edge; `cmd/` wires everything together.
+- **Thin use cases, rich entities**: use cases orchestrate; entities and value objects validate themselves when built. Handlers and background goroutines (start sequence, poll loop, run follower) only parse input, call a use case and map the result; goroutines stop on context cancellation at shutdown. Plain structs cross boundaries, never go-github or go-git types.
+- **Layout follows the scaffold**: `cmd/<binary>`, `internal/<context>`, `internal/config` (sdkgen output, never hand edited). No `migrations/` while the stack has no database.
 - **Config checked at start**: values come only from the sdkgen getters of `catalog/modules/<svc>/module.yaml`; only the sdk reads env vars or `*_FILE` paths; a bad value stops the service. Own names use the `ADP_` prefix. No secret in a URL, env var, image or log.
 - **Errors**: return them, wrap with `fmt.Errorf("...: %w", err)`, sentinel or typed errors where callers branch; no panics for expected failures.
 - **Logs**: `log/slog` JSON only; never log request bodies or secret values.
 - **Docs**: every exported Go identifier has a doc comment; Go idioms, no stutter.
-- **Tests**: unit plus integration. Table tests beside the code, `httptest` for handlers, always `-race`; domain and use cases tested without infrastructure mocks, adapters (Postgres, River, Docker engine) tested against the real thing behind a build tag.
+- **Tests**: unit plus integration. Table tests beside the code, `httptest` for handlers, always `-race`; domain and use cases tested without infrastructure mocks, adapters tested against the real thing or a faithful stand in: GitHub through an `httptest` fake, go-git against a local bare repo, the Docker engine behind a build tag.
 - **Sandbox safety**: `runner` builds every container create body in code (never `Privileged`, never host binds, always `runtime: runsc`) and never takes those fields from task or agent input.
 - **Commits**: conventional commits (`feat:`, `fix:`, `chore:`) for commits and PR titles.
 
@@ -51,7 +51,7 @@ Chosen here, installed by `/develop tooling` (copy ModularPlatform's setup where
 
 - **Lint and format**: golangci-lint v2 with ModularPlatform's `.golangci.yml` linter set, gofumpt and goimports; run through `task lint` and `task fmt`, the binary pinned via `go run`.
 - **Pre commit**: lefthook formats staged Go files and runs golangci-lint; tests stay in CI. Installed with `task hooks`.
-- **CI**: GitHub Actions on PRs and pushes to `main` and `dev`: generate diff check, `task lint`, `task test`, `task build`; actions pinned by SHA. Plus a `Branch rules` check for the PR title and branches.
+- **CI**: GitHub Actions on PRs and pushes to `main` and `dev`: generate diff check, `task lint`, `task test`, `task vulncheck`, `task build`; actions pinned by SHA. Plus a `Branch rules` check for the PR title and branches.
 - **Agent skills**: git tracks only `skills-lock.json`; `.claude/skills/` is ignored and restored by `task skills`.
 
 ## Git
